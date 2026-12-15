@@ -102,6 +102,38 @@ final class MessageHistoryTextIndexTable {
             }
             return true
         })
+        // Substring fallback for terms that may occur in the middle of a word.
+        // FTS prefix queries only match at the start of a token, so e.g. "编译"
+        // never matches "我自己编译了一个tg" through fullTextMatch above.
+        // Only for terms containing non-ASCII characters (notably CJK text,
+        // which has no word separators), and only within one peer, so the LIKE
+        // scan stays bounded by that chat's messages.
+        if let peerId = peerId {
+            var substringResults: Set<MessageId>? = nil
+            for term in terms {
+                if term.contains(where: { !$0.isASCII }) {
+                    var termResults = Set<MessageId>()
+                    self.valueBox.fullTextSubstringMatch(self.table, collectionId: collectionId(peerId), substring: String(term), tags: tags.flatMap(messageTags), values: { _, itemId in
+                        if let messageId = parseMessageId(itemId) {
+                            termResults.insert(messageId)
+                        } else {
+                            assertionFailure()
+                        }
+                        return true
+                    })
+                    if let existing = substringResults {
+                        substringResults = existing.intersection(termResults)
+                    } else {
+                        substringResults = termResults
+                    }
+                }
+            }
+            if let substringResults = substringResults {
+                for messageId in substringResults where !result.contains(messageId) {
+                    result.append(messageId)
+                }
+            }
+        }
         return result
     }
 }

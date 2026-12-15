@@ -26,12 +26,40 @@ public func findSubstringRanges(in string: String, query: String) -> ([Range<Str
         
         for (substring, range) in substrings {
             for var word in queryWords {
-                var count = 0
                 var hasLeadingSymbol = false
                 if word.hasPrefix("#") || word.hasPrefix("@") {
                     hasLeadingSymbol = true
                     word.removeFirst()
                 }
+                if word.isEmpty {
+                    continue
+                }
+                // Highlight the exact occurrences of the query word inside this
+                // word, not just matches at its start: a query may occur in the
+                // middle of a word (notably CJK text, where a word can be a whole
+                // unbroken run), and only the matched characters should light up.
+                var foundAny = false
+                var searchFrom = substring.startIndex
+                while searchFrom < substring.endIndex, let found = substring[searchFrom...].range(of: word) {
+                    let startOffset = substring.distance(from: substring.startIndex, to: found.lowerBound)
+                    let endOffset = substring.distance(from: substring.startIndex, to: found.upperBound)
+                    var matchRange = text.index(range.lowerBound, offsetBy: startOffset) ..< text.index(range.lowerBound, offsetBy: endOffset)
+                    if hasLeadingSymbol && matchRange.lowerBound > searchRange.lowerBound {
+                        let before = text.index(before: matchRange.lowerBound)
+                        if text[before] == "#" || text[before] == "@" {
+                            matchRange = before ..< matchRange.upperBound
+                        }
+                    }
+                    ranges.append(matchRange)
+                    foundAny = true
+                    searchFrom = found.upperBound
+                }
+                if foundAny {
+                    continue
+                }
+                // No exact occurrence: fall back to the previous fuzzy prefix
+                // match, highlighting only the matched prefix.
+                var count = 0
                 inner: for (c1, c2) in zip(word, substring) {
                     if c1 != c2 {
                         break inner
@@ -44,11 +72,14 @@ public func findSubstringRanges(in string: String, query: String) -> ([Range<Str
                         let difference = abs(length - Double(count))
                         let rating = difference / length
                         if rating < 0.37 {
-                            var range = range
-                            if hasLeadingSymbol && range.lowerBound > searchRange.lowerBound {
-                                range = text.index(before: range.lowerBound)..<range.upperBound
+                            var matchRange = range.lowerBound ..< text.index(range.lowerBound, offsetBy: count)
+                            if hasLeadingSymbol && matchRange.lowerBound > searchRange.lowerBound {
+                                let before = text.index(before: matchRange.lowerBound)
+                                if text[before] == "#" || text[before] == "@" {
+                                    matchRange = before ..< matchRange.upperBound
+                                }
                             }
-                            ranges.append(range)
+                            ranges.append(matchRange)
                         }
                     }
                 }

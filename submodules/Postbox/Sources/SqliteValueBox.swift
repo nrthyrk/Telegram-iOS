@@ -348,6 +348,8 @@ public final class SqliteValueBox: ValueBox {
     private var fullTextMatchGlobalStatements: [Int32 : SqlitePreparedStatement] = [:]
     private var fullTextMatchCollectionStatements: [Int32 : SqlitePreparedStatement] = [:]
     private var fullTextMatchCollectionTagsStatements: [Int32 : SqlitePreparedStatement] = [:]
+    private var fullTextSubstringMatchCollectionStatements: [Int32 : SqlitePreparedStatement] = [:]
+    private var fullTextSubstringMatchCollectionTagsStatements: [Int32 : SqlitePreparedStatement] = [:]
     private var preparedPageCountStatement: SqlitePreparedStatement?
     
     private var secureDeleteEnabled: Bool = false
@@ -1808,6 +1810,69 @@ public final class SqliteValueBox: ValueBox {
         return resultStatement
     }
     
+    private func fullTextSubstringMatchCollectionStatement(_ table: ValueBoxFullTextTable, collectionId: Data, substring: Data) -> SqlitePreparedStatement {
+        let resultStatement: SqlitePreparedStatement
+        
+        if let statement = self.fullTextSubstringMatchCollectionStatements[table.id] {
+            resultStatement = statement
+        } else {
+            var statement: OpaquePointer? = nil
+            let status = sqlite3_prepare_v3(self.database.handle, "SELECT collectionId, itemId FROM ft\(table.id) WHERE ft\(table.id) MATCH 'collectionId:\"' || ? || '\"' AND contents LIKE '%' || ? || '%'", -1, SQLITE_PREPARE_PERSISTENT, &statement, nil)
+            precondition(status == SQLITE_OK)
+            let preparedStatement = SqlitePreparedStatement(statement: statement)
+            self.fullTextSubstringMatchCollectionStatements[table.id] = preparedStatement
+            resultStatement = preparedStatement
+        }
+        
+        resultStatement.reset()
+        
+        collectionId.withUnsafeBytes { rawBytes -> Void in
+            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            resultStatement.bindText(1, data: bytes, length: collectionId.count)
+        }
+        
+        substring.withUnsafeBytes { rawBytes -> Void in
+            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            resultStatement.bindText(2, data: bytes, length: substring.count)
+        }
+        
+        return resultStatement
+    }
+    
+    private func fullTextSubstringMatchCollectionTagsStatement(_ table: ValueBoxFullTextTable, collectionId: Data, substring: Data, tags: Data) -> SqlitePreparedStatement {
+        let resultStatement: SqlitePreparedStatement
+        
+        if let statement = self.fullTextSubstringMatchCollectionTagsStatements[table.id] {
+            resultStatement = statement
+        } else {
+            var statement: OpaquePointer? = nil
+            let status = sqlite3_prepare_v3(self.database.handle, "SELECT collectionId, itemId FROM ft\(table.id) WHERE ft\(table.id) MATCH 'collectionId:\"' || ? || '\" AND tags:\"' || ? || '\"' AND contents LIKE '%' || ? || '%'", -1, SQLITE_PREPARE_PERSISTENT, &statement, nil)
+            precondition(status == SQLITE_OK)
+            let preparedStatement = SqlitePreparedStatement(statement: statement)
+            self.fullTextSubstringMatchCollectionTagsStatements[table.id] = preparedStatement
+            resultStatement = preparedStatement
+        }
+        
+        resultStatement.reset()
+        
+        collectionId.withUnsafeBytes { rawBytes -> Void in
+            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            resultStatement.bindText(1, data: bytes, length: collectionId.count)
+        }
+        
+        tags.withUnsafeBytes { rawBytes -> Void in
+            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            resultStatement.bindText(2, data: bytes, length: tags.count)
+        }
+        
+        substring.withUnsafeBytes { rawBytes -> Void in
+            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            resultStatement.bindText(3, data: bytes, length: substring.count)
+        }
+        
+        return resultStatement
+    }
+    
     public func getDatabaseSize() -> Int {
         precondition(self.queue.isCurrent())
         
@@ -2322,6 +2387,46 @@ public final class SqliteValueBox: ValueBox {
         }
     }
     
+    // Substring search over the stored message text, scoped to one peer (and
+    // optionally tags) via the FTS index. FTS prefix queries only match at the
+    // start of a token, so a term occurring in the middle of a word can never
+    // match through fullTextMatch — notably CJK text, which has no word
+    // separators, e.g. "编译" in "我自己编译了一个tg". The MATCH on
+    // collectionId narrows the scan to that peer's messages before LIKE runs.
+    public func fullTextSubstringMatch(_ table: ValueBoxFullTextTable, collectionId: String, substring: String, tags: String?, values: (String, String) -> Bool) {
+        if let _ = self.fullTextTables[table.id] {
+            guard let collectionIdData = collectionId.data(using: .utf8), let substringData = substring.data(using: .utf8) else {
+                return
+            }
+            
+            var statement: SqlitePreparedStatement?
+            if let tags = tags {
+                if let tagsData = tags.data(using: .utf8) {
+                    statement = self.fullTextSubstringMatchCollectionTagsStatement(table, collectionId: collectionIdData, substring: substringData, tags: tagsData)
+                }
+            } else {
+                statement = self.fullTextSubstringMatchCollectionStatement(table, collectionId: collectionIdData, substring: substringData)
+            }
+            
+            if let statement = statement {
+                while statement.step(handle: self.database.handle, pathToRemoveOnError: self.pathToRemoveOnError) {
+                    let resultCollectionId = statement.stringAt(0)
+                    let resultItemId = statement.stringAt(1)
+                    
+                    if let resultCollectionId = resultCollectionId, let resultItemId = resultItemId {
+                        if !values(resultCollectionId, resultItemId) {
+                            break
+                        }
+                    } else {
+                        assertionFailure()
+                    }
+                }
+                
+                statement.reset()
+            }
+        }
+    }
+    
     public func fullTextSet(_ table: ValueBoxFullTextTable, collectionId: String, itemId: String, contents: String, tags: String) {
         self.checkFullTextTable(table)
         
@@ -2533,6 +2638,16 @@ public final class SqliteValueBox: ValueBox {
             statement.destroy()
         }
         self.fullTextMatchCollectionTagsStatements.removeAll()
+        
+        for (_, statement) in self.fullTextSubstringMatchCollectionStatements {
+            statement.destroy()
+        }
+        self.fullTextSubstringMatchCollectionStatements.removeAll()
+        
+        for (_, statement) in self.fullTextSubstringMatchCollectionTagsStatements {
+            statement.destroy()
+        }
+        self.fullTextSubstringMatchCollectionTagsStatements.removeAll()
         
         if let preparedPageCountStatement = self.preparedPageCountStatement {
             self.preparedPageCountStatement = nil
