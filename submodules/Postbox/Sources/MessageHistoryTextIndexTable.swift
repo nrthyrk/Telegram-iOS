@@ -70,7 +70,7 @@ final class MessageHistoryTextIndexTable {
     }
     
     func search(peerId: PeerId?, text: String, tags: MessageTags?) -> [MessageId] {
-        var escapedText = String(text.map({ c in
+        let escapedText = String(text.map({ c in
             var codeUnits: [UnicodeScalar] = []
             for codeUnit in String(c).unicodeScalars {
                 codeUnits.append(codeUnit)
@@ -82,11 +82,19 @@ final class MessageHistoryTextIndexTable {
             }
             return c
         }))
-        if !escapedText.isEmpty {
-            escapedText += "*"
+        // Build one prefix query per word, each scoped to the contents column.
+        // The terms must not be wrapped in double quotes: FTS5 does not support
+        // the `*` prefix operator inside a quoted phrase, so the old query
+        // `contents:"泰*"` (or `contents:"hel*"`) never matched anything.
+        // Lowercasing avoids FTS5 syntax errors for words like AND/OR/NOT,
+        // which are operators when uppercase.
+        let terms = escapedText.lowercased().split(separator: " ")
+        if terms.isEmpty {
+            return []
         }
+        let query = terms.map({ "contents:\($0)*" }).joined(separator: " AND ")
         var result: [MessageId] = []
-        self.valueBox.fullTextMatch(self.table, collectionId: peerId.flatMap { collectionId($0) }, query: escapedText, tags: tags.flatMap(messageTags), values: { _, itemId in
+        self.valueBox.fullTextMatch(self.table, collectionId: peerId.flatMap { collectionId($0) }, query: query, tags: tags.flatMap(messageTags), values: { _, itemId in
             if let messageId = parseMessageId(itemId) {
                 result.append(messageId)
             } else {
