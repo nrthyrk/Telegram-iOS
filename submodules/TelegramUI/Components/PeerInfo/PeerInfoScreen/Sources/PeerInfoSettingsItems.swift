@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import AccountContext
+import AppBundle
 import TelegramPresentationData
 import TelegramCore
 import PhoneNumberFormat
@@ -29,6 +30,27 @@ enum SettingsSection: Int, CaseIterable {
     case payment
     case extra
     case support
+}
+
+/// The version and build shown beneath the Settings list, read from the app bundle's
+/// Info.plist: the marketing version (`CFBundleShortVersionString`, e.g. 13.5) and the
+/// build number (`CFBundleVersion`, set by Make.py's --buildNumber, e.g. 10001).
+/// `getAppBundle()` is the app bundle even when this code runs in a framework.
+/// Internal so `PeerInfoScreenNode` can draw it as a label under the list.
+func settingsAppVersionText() -> String {
+    let info = getAppBundle().infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? ""
+    let build = info?["CFBundleVersion"] as? String ?? ""
+    if version.isEmpty && build.isEmpty {
+        return ""
+    }
+    if build.isEmpty {
+        return "TelegramZ \(version)"
+    }
+    if version.isEmpty {
+        return "TelegramZ (\(build))"
+    }
+    return "TelegramZ \(version) (\(build))"
 }
 
 func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isExpanded: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
@@ -365,7 +387,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     items[.support]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_Tips, icon: PresentationResourcesSettings.tips, action: {
         interaction.openSettings(.tips)
     }))
-    
+
     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
     for section in SettingsSection.allCases {
         if let sectionItems = items[section], !sectionItems.isEmpty {

@@ -276,6 +276,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     var underHeaderContentsAlpha: CGFloat = 1.0
     var regularSections: [AnyHashable: PeerInfoScreenItemSectionContainerNode] = [:]
     var editingSections: [AnyHashable: PeerInfoScreenItemSectionContainerNode] = [:]
+    /// The small version label under the Settings list. It is a plain label in the
+    /// scroll view, not a section or a row.
+    private var settingsVersionLabelNode: ImmediateTextNode?
     let paneContainerNode: PeerInfoPaneContainerNode
     var ignoreScrolling: Bool = false
     lazy var hapticFeedback = { HapticFeedback() }()
@@ -5888,6 +5891,46 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 if let sectionNode = self.editingSections.removeValue(forKey: sectionId) {
                     sectionNode.removeFromSupernode()
                 }
+            }
+
+            // The version label under the Settings list: a small centred label
+            // beneath the last section, not a section or a row, so it never
+            // becomes a card and never takes part in the section animations.
+            // It sits after the sections' spacing, and its height is part of
+            // the scroll content, so it scrolls with the list.
+            let versionText = settingsAppVersionText()
+            if self.isSettings && !self.state.isEditing && !versionText.isEmpty {
+                let versionNode: ImmediateTextNode
+                var wasAdded = false
+                if let current = self.settingsVersionLabelNode {
+                    versionNode = current
+                } else {
+                    versionNode = ImmediateTextNode()
+                    versionNode.maximumNumberOfLines = 0
+                    versionNode.textAlignment = .center
+                    versionNode.isUserInteractionEnabled = false
+                    self.settingsVersionLabelNode = versionNode
+                    self.scrollNode.insertSubnode(versionNode, belowSubnode: self.paneContainerNode)
+                    wasAdded = true
+                }
+                let versionFont = Font.regular(self.presentationData.listsFontSize.itemListBaseHeaderFontSize)
+                versionNode.attributedText = NSAttributedString(string: versionText, attributes: [
+                    .font: versionFont,
+                    .foregroundColor: self.presentationData.theme.list.freeTextColor
+                ])
+                let versionWidth = layout.size.width - insets.left - insets.right
+                let versionSize = versionNode.updateLayout(CGSize(width: versionWidth, height: .greatestFiniteMagnitude))
+                let versionFrame = CGRect(origin: CGPoint(x: insets.left, y: contentHeight), size: CGSize(width: versionWidth, height: versionSize.height))
+                if wasAdded {
+                    versionNode.frame = versionFrame
+                } else {
+                    transition.updateFrame(node: versionNode, frame: versionFrame)
+                }
+                transition.updateAlpha(node: versionNode, alpha: self.underHeaderContentsAlpha)
+                contentHeight += versionSize.height + 12.0
+            } else if let versionNode = self.settingsVersionLabelNode {
+                self.settingsVersionLabelNode = nil
+                versionNode.removeFromSupernode()
             }
         }
         
