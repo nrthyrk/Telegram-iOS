@@ -101,9 +101,9 @@ final class MutableUnreadMessageCountsView: MutablePostboxView {
         self.entries = items.map { item in
             switch item {
             case let .total(preferencesKey):
-                return .total(preferencesKey.flatMap({ ($0, postbox.preferencesTable.get(key: $0)) }), postbox.messageHistoryMetadataTable.getTotalUnreadState(groupId: .root))
+                return .total(preferencesKey.flatMap({ ($0, postbox.preferencesTable.get(key: $0)) }), postbox.privacyVisibleTotalUnreadState(groupId: .root))
             case let .totalInGroup(groupId):
-                return .totalInGroup(groupId, postbox.messageHistoryMetadataTable.getTotalUnreadState(groupId: groupId))
+                return .totalInGroup(groupId, postbox.privacyVisibleTotalUnreadState(groupId: groupId))
             case let .peer(peerId, handleThreads):
                 return .peer(peerId, handleThreads, peerCombinedReadState(postbox: postbox, peerId: peerId, handleThreads: handleThreads))
             }
@@ -111,6 +111,9 @@ final class MutableUnreadMessageCountsView: MutablePostboxView {
     }
     
     func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
+        for peerId in transaction.alteredInitialPeerCombinedReadStates.keys {
+            _ = postbox.isChatHidden(peerId: peerId)
+        }
         var updated = false
         
         var updatedPreferencesEntry: PreferencesEntry?
@@ -128,18 +131,20 @@ final class MutableUnreadMessageCountsView: MutablePostboxView {
             }
         }
         
-        if !transaction.currentUpdatedTotalUnreadStates.isEmpty || !transaction.alteredInitialPeerCombinedReadStates.isEmpty || !transaction.updatedPeerThreadsSummaries.isEmpty || !transaction.currentUpdatedPeers.isEmpty || updatedPreferencesEntry != nil {
+        if transaction.updatedHiddenPeerIds || !transaction.currentUpdatedTotalUnreadStates.isEmpty || !transaction.alteredInitialPeerCombinedReadStates.isEmpty || !transaction.updatedPeerThreadsSummaries.isEmpty || !transaction.currentUpdatedPeers.isEmpty || updatedPreferencesEntry != nil {
             for i in 0 ..< self.entries.count {
                 switch self.entries[i] {
                 case let .total(keyAndEntry, state):
-                    if let updatedState = transaction.currentUpdatedTotalUnreadStates[.root] {
+                    do {
+                        let updatedState = postbox.privacyVisibleTotalUnreadState(groupId: .root)
                         if updatedState != state {
                             self.entries[i] = .total(keyAndEntry.flatMap({ ($0.0, updatedPreferencesEntry ?? $0.1) }), updatedState)
                             updated = true
                         }
                     }
                 case let .totalInGroup(groupId, state):
-                    if let updatedState = transaction.currentUpdatedTotalUnreadStates[groupId] {
+                    do {
+                        let updatedState = postbox.privacyVisibleTotalUnreadState(groupId: groupId)
                         if updatedState != state {
                             self.entries[i] = .totalInGroup(groupId, updatedState)
                             updated = true
@@ -164,9 +169,9 @@ final class MutableUnreadMessageCountsView: MutablePostboxView {
         let entries: [MutableUnreadMessageCountsItemEntry] = self.items.map { item -> MutableUnreadMessageCountsItemEntry in
             switch item {
             case let .total(preferencesKey):
-                return .total(preferencesKey.flatMap({ ($0, postbox.preferencesTable.get(key: $0)) }), postbox.messageHistoryMetadataTable.getTotalUnreadState(groupId: .root))
+                return .total(preferencesKey.flatMap({ ($0, postbox.preferencesTable.get(key: $0)) }), postbox.privacyVisibleTotalUnreadState(groupId: .root))
             case let .totalInGroup(groupId):
-                return .totalInGroup(groupId, postbox.messageHistoryMetadataTable.getTotalUnreadState(groupId: groupId))
+                return .totalInGroup(groupId, postbox.privacyVisibleTotalUnreadState(groupId: groupId))
             case let .peer(peerId, handleThreads):
                 return .peer(peerId, handleThreads, peerCombinedReadState(postbox: postbox, peerId: peerId, handleThreads: handleThreads))
             }

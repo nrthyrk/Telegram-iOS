@@ -11,6 +11,7 @@ public enum CreateSecretChatError {
 }
 
 func _internal_createSecretChat(account: Account, peerId: PeerId) -> Signal<PeerId, CreateSecretChatError> {
+    guard let owner = try? SecretChatPasscodeSessionContext.snapshot().activeSessionId else { return .fail(.generic) }
     return account.postbox.transaction { transaction -> Signal<PeerId, CreateSecretChatError> in
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             return validatedEncryptionConfig(postbox: account.postbox, network: account.network)
@@ -42,11 +43,26 @@ func _internal_createSecretChat(account: Account, peerId: PeerId) -> Signal<Peer
                             }
                         }
                         |> mapToSignal { result -> Signal<PeerId, CreateSecretChatError> in
-                            return account.postbox.transaction { transaction -> PeerId in
-                                updateSecretChat(encryptionProvider: account.network.encryptionProvider, accountPeerId: account.peerId, transaction: transaction, mediaBox: account.postbox.mediaBox, chat: result, requestData: SecretChatRequestData(g: config.g, p: config.p, a: a))
-                                
-                                return result.peerId
+                            return account.postbox.transaction { transaction -> PeerId? in
+                                var bound = true
+                                do {
+                                    try SecretChatPasscodeSessionContext.update { state in
+                                        try state.bindNewChat(SecretChatPasscodeSessionContext.chat(accountPeerId: account.peerId, peerId: result.peerId), to: owner)
+                                    }
+                                } catch { bound = false }
+                                updateSecretChat(encryptionProvider: account.network.encryptionProvider, accountPeerId: account.peerId, transaction: transaction, mediaBox: account.postbox.mediaBox, chat: result, requestData: SecretChatRequestData(g: config.g, p: config.p, a: a), bindPasscodeSession: false)
+                                if !bound {
+                                    // The initiating decoy may have been deleted while
+                                    // the request was in flight. Never reassign to main.
+                                    _internal_removePeerChat(account: account, transaction: transaction, mediaBox: account.postbox.mediaBox, peerId: result.peerId, reportChatSpam: false, deleteGloballyIfPossible: true)
+                                }
+                                applySecretChatPasscodeVisibility(transaction: transaction, accountPeerId: account.peerId, including: result.peerId)
+                                return bound ? result.peerId : nil
                             } |> mapError { _ -> CreateSecretChatError in }
+                            |> mapToSignal { id -> Signal<PeerId, CreateSecretChatError> in
+                                guard let id else { return .fail(.generic) }
+                                return .single(id)
+                            }
                         }
                 }
         } else {

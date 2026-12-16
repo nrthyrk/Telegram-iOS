@@ -11,11 +11,24 @@ struct SecretChatRequestData {
     let a: MemoryBuffer
 }
 
-func updateSecretChat(encryptionProvider: EncryptionProvider, accountPeerId: PeerId, transaction: Transaction, mediaBox: MediaBox, chat: Api.EncryptedChat, requestData: SecretChatRequestData?) {
+func updateSecretChat(encryptionProvider: EncryptionProvider, accountPeerId: PeerId, transaction: Transaction, mediaBox: MediaBox, chat: Api.EncryptedChat, requestData: SecretChatRequestData?, bindPasscodeSession: Bool = true) {
     let currentPeer = transaction.getPeer(chat.peerId) as? TelegramSecretChat
     let currentState = transaction.getPeerChatState(chat.peerId) as? SecretChatState
     let settings = transaction.getPreferencesEntry(key: PreferencesKeys.secretChatSettings)?.get(SecretChatSettings.self) ?? SecretChatSettings.defaultSettings
     assert((currentPeer == nil) == (currentState == nil))
+    func bindOwner() -> Bool {
+        guard bindPasscodeSession else { return true }
+        do {
+            try SecretChatPasscodeSessionContext.update { state in
+                try state.bindNewChat(SecretChatPasscodeSessionContext.chat(accountPeerId: accountPeerId, peerId: chat.peerId), to: state.activeSessionId)
+            }
+            applySecretChatPasscodeVisibility(transaction: transaction, accountPeerId: accountPeerId, including: chat.peerId)
+            return true
+        } catch {
+            Logger.shared.log("SecretChat", "Could not persist passcode ownership")
+            return false
+        }
+    }
     switch chat {
         case let .encryptedChat(encryptedChatData):
             let (adminId, gAOrB, remoteKeyFingerprint) = (encryptedChatData.adminId, encryptedChatData.gAOrB, encryptedChatData.keyFingerprint)
@@ -100,6 +113,7 @@ func updateSecretChat(encryptionProvider: EncryptionProvider, accountPeerId: Pee
             let (folderId, accessHash, date, adminId, participantId, gA) = (encryptedChatRequestedData.folderId, encryptedChatRequestedData.accessHash, encryptedChatRequestedData.date, encryptedChatRequestedData.adminId, encryptedChatRequestedData.participantId, encryptedChatRequestedData.gA)
             if currentPeer == nil && participantId == accountPeerId.id._internalGetInt64Value() {
                 if settings.acceptOnThisDevice {
+                    guard bindOwner() else { return }
                     let state = SecretChatState(role: .participant, embeddedState: .handshake(.accepting), keychain: SecretChatKeychain(keys: []), keyFingerprint: nil, messageAutoremoveTimeout: nil)
                     
                     let bBytes = malloc(256)!
@@ -134,6 +148,7 @@ func updateSecretChat(encryptionProvider: EncryptionProvider, accountPeerId: Pee
         case let .encryptedChatWaiting(encryptedChatWaitingData):
             let (accessHash, date, adminId, participantId) = (encryptedChatWaitingData.accessHash, encryptedChatWaitingData.date, encryptedChatWaitingData.adminId, encryptedChatWaitingData.participantId)
             if let requestData = requestData, currentPeer == nil && adminId == accountPeerId.id._internalGetInt64Value() {
+                guard bindOwner() else { return }
                 let state = SecretChatState(role: .creator, embeddedState: .handshake(.requested(g: requestData.g, p: requestData.p, a: requestData.a)), keychain: SecretChatKeychain(keys: []), keyFingerprint: nil, messageAutoremoveTimeout: nil)
                 let peer = TelegramSecretChat(id: chat.peerId, creationDate: date, regularPeerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(participantId)), accessHash: accessHash, role: state.role, embeddedState: state.embeddedState.peerState, messageAutoremoveTimeout: nil)
                 updatePeersCustom(transaction: transaction, peers: [peer], update: { _, updated in return updated })

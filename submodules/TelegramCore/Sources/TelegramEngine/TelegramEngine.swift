@@ -4,9 +4,11 @@ import Postbox
 
 public final class TelegramEngine {
     public let account: Account
+    private let secretChatPasscodeSessions: AccountSecretChatPasscodeSessions
 
     public init(account: Account) {
         self.account = account
+        self.secretChatPasscodeSessions = AccountSecretChatPasscodeSessions(account: account)
     }
 
     public lazy var secureId: SecureId = {

@@ -1142,6 +1142,7 @@ public final class Transaction {
         groupIds.append(contentsOf: predicate.includeAdditionalPeerGroupIds)
         for groupId in groupIds {
             count += postbox.chatListTable.countWithPredicate(groupId: groupId, predicate: { peerId in
+                guard !postbox.isChatHidden(peerId: peerId) else { return false }
                 if let peer = postbox.peerTable.get(peerId) {
                     let isUnread = postbox.readStateTable.getCombinedState(peerId)?.isUnread ?? false
                     let notificationsPeerId = peer.notificationSettingsPeerId ?? peerId
@@ -1161,7 +1162,7 @@ public final class Transaction {
             })
         }
         for (peerId, included) in includedPeerIds {
-            if !included {
+            if !included && !postbox.isChatHidden(peerId: peerId) {
                 if postbox.chatListTable.getPeerChatListIndex(peerId: peerId) != nil {
                     count += 1
                 }
@@ -1196,7 +1197,7 @@ public final class Transaction {
     public func searchMessages(peerId: PeerId?, query: String, tags: MessageTags?) -> [Message] {
         assert(!self.disposed)
         if let postbox = self.postbox {
-            return postbox.searchMessages(peerId: peerId, query: query, tags: tags)
+            return postbox.searchMessages(peerId: peerId, query: query, tags: tags).filter { !postbox.isChatHidden(peerId: $0.id.peerId) }
         } else {
             return []
         }
@@ -1646,7 +1647,7 @@ public final class Transaction {
     
     public func searchPeers(query: String, predicate: ChatListFilterPredicate?) -> [RenderedPeer] {
         assert(!self.disposed)
-        return self.postbox?.searchPeers(transaction: self, query: query, predicate: predicate) ?? []
+        return self.postbox?.searchPeers(transaction: self, query: query, predicate: predicate).filter { !(self.postbox?.isChatHidden(peerId: $0.peerId) ?? true) } ?? []
     }
 
     public func clearTimestampBasedAttribute(id: MessageId, tag: UInt16) {
@@ -1709,6 +1710,18 @@ public final class Transaction {
         return self.postbox!.messageHistoryThreadPinnedTable.get(peerId: peerId)
     }
     
+    /// A separate owner from temporary UI filters, replaced atomically at a
+    /// privacy-session boundary without changing chat folders or pinning.
+    public func setPrivacyHiddenChatIds(_ ids: Set<PeerId>, isPeerVisible: ((PeerId) -> Bool)? = nil) {
+        assert(!self.disposed)
+        self.postbox?.setPrivacyHiddenChatIds(ids, isPeerVisible: isPeerVisible)
+    }
+
+    public func isChatHidden(_ id: PeerId) -> Bool {
+        assert(!self.disposed)
+        return self.postbox?.isChatHidden(peerId: id) ?? true
+    }
+
     func addChatHidden(peerId: PeerId) -> Int {
         assert(!self.disposed)
         return self.postbox!.addChatHidden(peerId: peerId)
@@ -2129,6 +2142,8 @@ final class PostboxImpl {
     private var currentUpdatedPeerThreadCombinedStates = Set<PeerId>()
     private var currentUpdatedPinnedThreads = Set<PeerId>()
     
+    private(set) var privacyHiddenChatIds: Set<PeerId> = []
+    private var privacyPeerIsVisible: ((PeerId) -> Bool)?
     private var currentHiddenChatIds: [PeerId: Bag<Void>] = [:]
     private var currentUpdatedHiddenPeerIds: Bool = false
     
@@ -2225,9 +2240,9 @@ final class PostboxImpl {
     
     var hiddenChatIds: Set<PeerId> {
         if self.currentHiddenChatIds.isEmpty {
-            return Set()
+            return self.privacyHiddenChatIds
         } else {
-            var result = Set<PeerId>()
+            var result = self.privacyHiddenChatIds
             for (peerId, bag) in self.currentHiddenChatIds {
                 if !bag.isEmpty {
                     result.insert(peerId)
@@ -2238,6 +2253,12 @@ final class PostboxImpl {
     }
     
     func isChatHidden(peerId: PeerId) -> Bool {
+        if let visible = self.privacyPeerIsVisible, !visible(peerId) {
+            // Remember newly indexed peers too, for unread-counter filtering.
+            self.privacyHiddenChatIds.insert(peerId)
+            return true
+        }
+        if self.privacyHiddenChatIds.contains(peerId) { return true }
         if let bag = self.currentHiddenChatIds[peerId], !bag.isEmpty {
             return true
         } else {
@@ -2246,6 +2267,7 @@ final class PostboxImpl {
     }
     
     var hasHiddenChatIds: Bool {
+        if self.privacyPeerIsVisible != nil || !self.privacyHiddenChatIds.isEmpty { return true }
         for (_, bag) in self.currentHiddenChatIds {
             if !bag.isEmpty {
                 return true
@@ -4494,7 +4516,7 @@ final class PostboxImpl {
                 case let .peerChatState(peerId):
                     additionalDataEntries.append(.peerChatState(peerId, self.peerChatStateTable.get(peerId)?.getLegacy() as? PeerChatState))
                 case .totalUnreadState:
-                    additionalDataEntries.append(.totalUnreadState(self.messageHistoryMetadataTable.getTotalUnreadState(groupId: .root)))
+                    additionalDataEntries.append(.totalUnreadState(self.privacyVisibleTotalUnreadState(groupId: .root)))
                 case let .peerNotificationSettings(peerId):
                     var notificationPeerId = peerId
                     if let peer = self.peerTable.get(peerId), let associatedPeerId = peer.associatedPeerId, peer.associatedPeerOverridesIdentity {
@@ -4808,7 +4830,7 @@ final class PostboxImpl {
         contactPeers.sort(by: { lhs, rhs in
             lhs.peers[lhs.peerId]!.indexName.indexName(.lastNameFirst) < rhs.peers[rhs.peerId]!.indexName.indexName(.lastNameFirst)
         })
-        return chatPeers + contactPeers
+        return (chatPeers + contactPeers).filter { !self.isChatHidden(peerId: $0.peerId) }
     }
     
     public func peerView(id: PeerId) -> Signal<PeerView, NoError> {
@@ -5514,6 +5536,60 @@ final class PostboxImpl {
         self.messageHistoryThreadPinnedTable.set(peerId: peerId, threadIds: threadIds)
     }
     
+    func privacyVisibleGroupUnreadState(groupId: PeerGroupId) -> PeerGroupUnreadCountersCombinedSummary {
+        var result = self.groupMessageStatsTable.get(groupId: groupId)
+        for id in self.privacyHiddenChatIds {
+            guard let (peerGroupId, _) = self.chatListIndexTable.get(peerId: id).includedIndex(peerId: id), peerGroupId == groupId,
+                  let readState = self.readStateTable.getCombinedState(id) else { continue }
+            for (namespace, state) in readState.states where state.count > 0 {
+                if var summary = result.namespaces[namespace] {
+                    summary.all.messageCount = max(0, summary.all.messageCount - state.count)
+                    summary.all.chatCount = max(0, summary.all.chatCount - 1)
+                    result.namespaces[namespace] = summary
+                }
+            }
+        }
+        return result
+    }
+
+    func privacyVisibleTotalUnreadState(groupId: PeerGroupId) -> ChatListTotalUnreadState {
+        var result = self.messageHistoryMetadataTable.getTotalUnreadState(groupId: groupId)
+        guard !self.privacyHiddenChatIds.isEmpty else { return result }
+        let transaction = Transaction(queue: self.queue, postbox: self)
+        let global = self.getGlobalNotificationSettings(transaction: transaction)
+        for id in self.privacyHiddenChatIds {
+            guard let peer = self.peerTable.get(id),
+                  let (peerGroupId, _) = self.chatListIndexTable.get(peerId: id).includedIndex(peerId: id), peerGroupId == groupId,
+                  let readState = self.readStateTable.getCombinedState(id) else { continue }
+            let notificationId = peer.associatedPeerOverridesIdentity ? (peer.associatedPeerId ?? id) : id
+            let tags = self.seedConfiguration.peerSummaryCounterTags(peer, self.contactsTable.isContact(peerId: notificationId))
+            let messages = max(readState.count, readState.markedUnread ? 1 : 0)
+            let chats: Int32 = readState.isUnread ? 1 : 0
+            let muted = resolvedIsRemovedFromTotalUnreadCount(globalSettings: global, peer: peer, peerSettings: self.peerNotificationSettingsTable.getEffective(notificationId))
+            for tag in tags {
+                if var counter = result.absoluteCounters[tag] {
+                    counter.messageCount = max(0, counter.messageCount - messages)
+                    counter.chatCount = max(0, counter.chatCount - chats)
+                    result.absoluteCounters[tag] = counter
+                }
+                if !muted, var counter = result.filteredCounters[tag] {
+                    counter.messageCount = max(0, counter.messageCount - messages)
+                    counter.chatCount = max(0, counter.chatCount - chats)
+                    result.filteredCounters[tag] = counter
+                }
+            }
+        }
+        return result
+    }
+
+    fileprivate func setPrivacyHiddenChatIds(_ ids: Set<PeerId>, isPeerVisible: ((PeerId) -> Bool)?) {
+        if self.privacyHiddenChatIds != ids || self.privacyPeerIsVisible != nil || isPeerVisible != nil {
+            self.privacyHiddenChatIds = ids
+            self.privacyPeerIsVisible = isPeerVisible
+            self.currentUpdatedHiddenPeerIds = true
+        }
+    }
+
     fileprivate func addChatHidden(peerId: PeerId) -> Int {
         let bag: Bag<Void>
         if let current = self.currentHiddenChatIds[peerId] {

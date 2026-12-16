@@ -204,6 +204,8 @@ final class WidgetDataContext {
                 |> map { topMessages -> [WidgetDataPeer] in
                     var result: [WidgetDataPeer] = []
                     for (peerId, message) in topMessages {
+                        // Secret chats are not exported to cached system widgets.
+                        guard peerId.namespace != Namespaces.Peer.SecretChat else { continue }
                         guard let message = message else {
                             continue
                         }

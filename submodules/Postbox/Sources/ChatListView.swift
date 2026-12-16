@@ -553,7 +553,7 @@ final class MutableChatListView {
     private var additionalItems: [AdditionalChatListItem] = []
     fileprivate var additionalItemEntries: [MutableChatListAdditionalItemEntry] = []
     
-    private var currentHiddenPeerIds = Set<PeerId>()
+    fileprivate var currentHiddenPeerIds = Set<PeerId>()
     
     private let displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey
     private(set) var displaySavedMessagesAsTopicList: PreferencesEntry?
@@ -688,7 +688,7 @@ final class MutableChatListView {
                         }
                     }
                     
-                    self.groupEntries.append(ChatListGroupReferenceEntry(groupId: groupId, message: message, renderedPeers: renderedPeers, unreadState: postbox.groupMessageStatsTable.get(groupId: groupId)))
+                    self.groupEntries.append(ChatListGroupReferenceEntry(groupId: groupId, message: message, renderedPeers: renderedPeers, unreadState: postbox.privacyVisibleGroupUnreadState(groupId: groupId)))
                 }
             }
         }
@@ -787,8 +787,8 @@ final class MutableChatListView {
                 hasChanges = true
             } else {
                 for i in 0 ..< self.groupEntries.count {
-                    if let updatedState = transaction.currentUpdatedTotalUnreadSummaries[self.groupEntries[i].groupId] {
-                        self.groupEntries[i] = ChatListGroupReferenceEntry(groupId: self.groupEntries[i].groupId, message: self.groupEntries[i].message, renderedPeers: self.groupEntries[i].renderedPeers, unreadState: updatedState)
+                    if transaction.currentUpdatedTotalUnreadSummaries[self.groupEntries[i].groupId] != nil {
+                        self.groupEntries[i] = ChatListGroupReferenceEntry(groupId: self.groupEntries[i].groupId, message: self.groupEntries[i].message, renderedPeers: self.groupEntries[i].renderedPeers, unreadState: postbox.privacyVisibleGroupUnreadState(groupId: self.groupEntries[i].groupId))
                         hasChanges = true
                     }
                 }
@@ -1002,6 +1002,7 @@ public final class ChatListView {
         for entry in mutableView.sampledState.entries {
             switch entry {
             case let .MessageEntry(entryData):
+                guard !mutableView.currentHiddenPeerIds.contains(entryData.index.messageIndex.id.peerId) else { continue }
                 if let peer = entryData.renderedPeer.peer, peer.id.namespace._internalGetInt32Value() == 2, let associatedPeerId = peer.associatedPeerId, associatedPeerId.namespace._internalGetInt32Value() == 0 {
                     continue
                 }
@@ -1046,6 +1047,7 @@ public final class ChatListView {
         for entry in mutableView.additionalItemEntries {
             switch entry.entry {
             case let .MessageEntry(entryData):
+                guard !mutableView.currentHiddenPeerIds.contains(entryData.index.messageIndex.id.peerId) else { continue }
                 additionalItemEntries.append(ChatListAdditionalItemEntry(
                     entry: .MessageEntry(ChatListEntry.MessageEntryData(
                         index: entryData.index,

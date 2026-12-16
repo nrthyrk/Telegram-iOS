@@ -272,6 +272,7 @@ final class ChatListTable: Table {
         self.valueBox.range(self.table, start: self.upperBound(groupId: groupId), end: self.lowerBound(groupId: groupId), keys: { key in
             let (_, _, messageIndex, _) = extractKey(key)
             if let peer = postbox.peerTable.get(messageIndex.id.peerId) {
+                guard !postbox.isChatHidden(peerId: peer.id) else { return true }
                 //let state = postbox.readStateTable.getCombinedState(messageIndex.id.peerId), state.isUnread
                 
                 var passFilter: Bool
@@ -931,6 +932,7 @@ final class ChatListTable: Table {
             let index = ChatListIndex(pinningIndex: pinningIndex, messageIndex: messageIndex)
             if type == ChatListEntryType.message.rawValue {
                 let peerId = index.messageIndex.id.peerId
+                guard !postbox.isChatHidden(peerId: peerId) else { return true }
                 if let readState = postbox.readStateTable.getCombinedState(peerId), readState.isUnread {
                     if filtered {
                         if let peer = postbox.peerTable.get(peerId) {

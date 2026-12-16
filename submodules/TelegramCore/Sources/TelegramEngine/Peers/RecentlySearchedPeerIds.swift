@@ -48,8 +48,8 @@ public struct RecentlySearchedPeer: Equatable {
 }
 
 public func _internal_recentlySearchedPeers(postbox: Postbox) -> Signal<[RecentlySearchedPeer], NoError> {
-    return postbox.combinedView(keys: [.orderedItemList(id: Namespaces.OrderedItemList.RecentlySearchedPeerIds)])
-    |> mapToSignal { view -> Signal<[RecentlySearchedPeer], NoError> in
+    return combineLatest(postbox.combinedView(keys: [.orderedItemList(id: Namespaces.OrderedItemList.RecentlySearchedPeerIds)]), SecretChatPasscodeSessionContext.changes)
+    |> mapToSignal { view, _ -> Signal<[RecentlySearchedPeer], NoError> in
         var peerIds: [PeerId] = []
         if let view = view.views[.orderedItemList(id: Namespaces.OrderedItemList.RecentlySearchedPeerIds)] as? OrderedItemListView {
             for item in view.items {
@@ -130,7 +130,9 @@ public func _internal_recentlySearchedPeers(postbox: Postbox) -> Signal<[Recentl
                 }
                 |> switchToLatest
             } else {
-                return .single(result)
+                return postbox.transaction { transaction -> [RecentlySearchedPeer] in
+                    result.filter { !transaction.isChatHidden($0.peer.peerId) }
+                }
             }
         }
     }

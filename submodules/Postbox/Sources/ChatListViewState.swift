@@ -379,6 +379,7 @@ private final class ChatListViewSpaceState {
                 var loadedMessages: [MutableChatListEntry] = []
                 for i in 0 ..< peerIds.count {
                     let peerId = peerIds[i]
+                    guard !postbox.isChatHidden(peerId: peerId) else { continue }
                     if let entry = postbox.chatListTable.getEntry(peerId: peerId, messageHistoryTable: postbox.messageHistoryTable, peerChatInterfaceStateTable: postbox.peerChatInterfaceStateTable) {
                         loadedMessages.append(mapEntry(entry, pinningIndex: asPinned ? UInt16(i) : nil))
                     }
@@ -440,6 +441,7 @@ private final class ChatListViewSpaceState {
             inner: for operation in operations {
                 switch operation {
                 case let .InsertEntry(index, messageIndex):
+                    guard !postbox.isChatHidden(peerId: index.messageIndex.id.peerId) else { continue inner }
                     switch self.space {
                     case let .group(spaceGroupId, pinned, filterPredicate):
                         let matchesGroup = groupId == spaceGroupId && (index.pinningIndex != nil) == pinned.include
@@ -620,7 +622,7 @@ private final class ChatListViewSpaceState {
                     
                     let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: entryPeer.id, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
+                    let isIncluded = !postbox.isChatHidden(peerId: entryPeer.id) && filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
                     if !isIncluded {
                         removeEntryIndices.append(entry.entryIndex)
                     }
@@ -673,7 +675,7 @@ private final class ChatListViewSpaceState {
                     
                     let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peerId, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
+                    let isIncluded = !postbox.isChatHidden(peerId: mainPeer.id) && filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
                     if isIncluded && self.orderedEntries.indicesForPeerId(mainPeer.id) == nil {
                         for peer in peers {
                             // isIncluded was decided for mainPeer, but ChatListFilterPredicate.includes
@@ -860,7 +862,7 @@ private final class ChatListViewSpaceState {
                     
                     let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: entryPeer.id, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
+                    let isIncluded = !postbox.isChatHidden(peerId: entryPeer.id) && filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
                     if !isIncluded {
                         removeEntryIndices.append(entry.entryIndex)
                     }
@@ -919,7 +921,7 @@ private final class ChatListViewSpaceState {
                     
                     let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peerId, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
+                    let isIncluded = !postbox.isChatHidden(peerId: mainPeer.id) && filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
                     if isIncluded && self.orderedEntries.indicesForPeerId(mainPeer.id) == nil {
                         for peer in peers {
                             // isIncluded was decided for mainPeer, but ChatListFilterPredicate.includes

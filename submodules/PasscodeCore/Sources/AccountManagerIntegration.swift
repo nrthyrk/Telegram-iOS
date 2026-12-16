@@ -63,6 +63,11 @@ private func resolveAccessChallenge(_ current: PostboxAccessChallengeData?, allo
 
 @available(macOS 10.15, *)
 public func setupAccountManager<Types: AccountManagerTypes>(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, resetLocalSecrets: (() throws -> Void)? = nil) -> AccountManager<Types> {
+    SecretChatPasscodeSessionContext.configure(read: {
+        try PasscodeCredentialStore.shared.applicationSessionsData()
+    }, update: { transform in
+        try PasscodeCredentialStore.shared.updateApplicationSessionsData(transform)
+    }, notificationName: (try? PasscodeEnvironment.shared.sharedAccessGroup()).map { $0 + ".secret-chat-sessions" })
     let isMainProcess = PasscodeEnvironment.shared.isMainApp
     let canReset = isMainProcess && !isTemporary && !isReadOnly
     precondition(!canReset || resetLocalSecrets != nil)

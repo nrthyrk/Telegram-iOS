@@ -7586,6 +7586,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if let peerId = self.chatLocation.peerId, !SecretChatPasscodeSessionContext.canAccess(accountPeerId: self.context.account.peerId, peerId: peerId) {
+            self.view.isHidden = true
+            Queue.mainQueue().async { [weak self] in self?.dismiss() }
+            return
+        }
+
         self.forwardSideListAppearance(.willAppear, animated: animated)
 
         // The companion slides in with the chat, and out with it (hidden only once it is gone).

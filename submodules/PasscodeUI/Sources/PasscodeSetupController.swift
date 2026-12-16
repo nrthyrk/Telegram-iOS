@@ -66,7 +66,7 @@ public final class PasscodeSetupController: ViewController {
     
     private var nextAction: UIBarButtonItem?
     
-    public init(context: AccountContext, mode: PasscodeSetupControllerMode, authenticationScope: PasscodeSession.Scope = .settings, preferredModalWidth: CGFloat? = nil, useCustomNumericKeyboard: Bool = true, allowFourDigitPasscode: Bool = true) {
+    public init(context: AccountContext, mode: PasscodeSetupControllerMode, authenticationScope: PasscodeSession.Scope = .settings, allowDecoyPasscodes: Bool = false, preferredModalWidth: CGFloat? = nil, useCustomNumericKeyboard: Bool = true, allowFourDigitPasscode: Bool = true) {
         self.context = context
         self.mode = mode
         self.preferredModalWidth = preferredModalWidth
@@ -77,7 +77,17 @@ public final class PasscodeSetupController: ViewController {
             let reference = passcodeCredentialReference(from: challenge)
             self.authentication = SettingsPasscodeAuthentication(
                 isMainApp: context.sharedContext.applicationBindings.isMainApp,
-                verify: { try PasscodeCredentialStore.shared.verify($0, reference: reference, scope: authenticationScope) },
+                verify: { code in
+                    if allowDecoyPasscodes, authenticationScope == .settings {
+                        let session = try PasscodeCredentialStore.shared.verifyApplicationPasscode(code, reference: reference, scope: .settings)
+                        guard session.secretChatSessionId == (try SecretChatPasscodeSessionContext.snapshot()).activeSessionId else {
+                            session.invalidate()
+                            throw PasscodeError.invalidCode
+                        }
+                        return session
+                    }
+                    return try PasscodeCredentialStore.shared.verify(code, reference: reference, scope: authenticationScope)
+                },
                 cooldownRemaining: { try PasscodeCredentialStore.shared.cooldownRemaining() }
             )
         } else {

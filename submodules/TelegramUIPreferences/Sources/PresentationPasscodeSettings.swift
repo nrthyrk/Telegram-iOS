@@ -3,6 +3,7 @@ import TelegramCore
 import SwiftSignalKit
 
 public struct PresentationPasscodeSettings: Codable, Equatable {
+    public var lockOnBackground: Bool
     public var enableBiometrics: Bool
     public var autolockTimeout: Int32?
     public var biometricsDomainState: Data?
@@ -12,7 +13,8 @@ public struct PresentationPasscodeSettings: Codable, Equatable {
         return PresentationPasscodeSettings(enableBiometrics: false, autolockTimeout: nil, biometricsDomainState: nil, shareBiometricsDomainState: nil)
     }
     
-    public init(enableBiometrics: Bool, autolockTimeout: Int32?, biometricsDomainState: Data?, shareBiometricsDomainState: Data?) {
+    public init(enableBiometrics: Bool, autolockTimeout: Int32?, biometricsDomainState: Data?, shareBiometricsDomainState: Data?, lockOnBackground: Bool = false) {
+        self.lockOnBackground = lockOnBackground
         self.enableBiometrics = enableBiometrics
         self.autolockTimeout = autolockTimeout
         self.biometricsDomainState = biometricsDomainState
@@ -22,6 +24,7 @@ public struct PresentationPasscodeSettings: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
 
+        self.lockOnBackground = try container.decodeIfPresent(Bool.self, forKey: "lob") ?? false
         self.enableBiometrics = (try container.decode(Int32.self, forKey: "s")) != 0
         self.autolockTimeout = try container.decodeIfPresent(Int32.self, forKey: "al")
         self.biometricsDomainState = try container.decodeIfPresent(Data.self, forKey: "ds")
@@ -31,6 +34,9 @@ public struct PresentationPasscodeSettings: Codable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: StringCodingKey.self)
 
+        if self.lockOnBackground {
+            try container.encode(true, forKey: "lob")
+        }
         try container.encode((self.enableBiometrics ? 1 : 0) as Int32, forKey: "s")
         try container.encodeIfPresent(self.autolockTimeout, forKey: "al")
         try container.encodeIfPresent(self.biometricsDomainState, forKey: "ds")
@@ -38,23 +44,29 @@ public struct PresentationPasscodeSettings: Codable, Equatable {
     }
     
     public static func ==(lhs: PresentationPasscodeSettings, rhs: PresentationPasscodeSettings) -> Bool {
-        return lhs.enableBiometrics == rhs.enableBiometrics && lhs.autolockTimeout == rhs.autolockTimeout && lhs.biometricsDomainState == rhs.biometricsDomainState && lhs.shareBiometricsDomainState == rhs.shareBiometricsDomainState
+        return lhs.lockOnBackground == rhs.lockOnBackground && lhs.enableBiometrics == rhs.enableBiometrics && lhs.autolockTimeout == rhs.autolockTimeout && lhs.biometricsDomainState == rhs.biometricsDomainState && lhs.shareBiometricsDomainState == rhs.shareBiometricsDomainState
     }
     
+    public func withUpdatedLockOnBackground(_ value: Bool) -> PresentationPasscodeSettings {
+        var result = self
+        result.lockOnBackground = value
+        return result
+    }
+
     public func withUpdatedEnableBiometrics(_ enableBiometrics: Bool) -> PresentationPasscodeSettings {
-        return PresentationPasscodeSettings(enableBiometrics: enableBiometrics, autolockTimeout: self.autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState)
+        return PresentationPasscodeSettings(enableBiometrics: enableBiometrics, autolockTimeout: self.autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState, lockOnBackground: self.lockOnBackground)
     }
     
     public func withUpdatedAutolockTimeout(_ autolockTimeout: Int32?) -> PresentationPasscodeSettings {
-        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState)
+        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState, lockOnBackground: self.lockOnBackground)
     }
     
     public func withUpdatedBiometricsDomainState(_ biometricsDomainState: Data?) -> PresentationPasscodeSettings {
-        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState)
+        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: biometricsDomainState, shareBiometricsDomainState: self.shareBiometricsDomainState, lockOnBackground: self.lockOnBackground)
     }
     
     public func withUpdatedShareBiometricsDomainState(_ shareBiometricsDomainState: Data?) -> PresentationPasscodeSettings {
-        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: shareBiometricsDomainState)
+        return PresentationPasscodeSettings(enableBiometrics: self.enableBiometrics, autolockTimeout: autolockTimeout, biometricsDomainState: self.biometricsDomainState, shareBiometricsDomainState: shareBiometricsDomainState, lockOnBackground: self.lockOnBackground)
     }
 }
 

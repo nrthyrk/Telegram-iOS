@@ -76,6 +76,8 @@ public final class PasscodeSession: @unchecked Sendable {
     public enum Lifetime: Equatable, Sendable {
         case standard
         case ownerManaged
+        /// Owned by a foreground settings screen; revoked on lock/background.
+        case settingsScreen
     }
 
     public enum Scope: Equatable, Sendable {
@@ -97,6 +99,7 @@ public final class PasscodeSession: @unchecked Sendable {
     private static var applicationAvailable = false
 
     public let id = UUID()
+    public let secretChatSessionId: String
     public let scope: Scope
     public let lifetime: Lifetime
     public let expiresAt: TimeInterval?
@@ -136,7 +139,7 @@ public final class PasscodeSession: @unchecked Sendable {
         return true
     }
 
-    init(credentialId: String, revision: UInt64, key: Data, scope: Scope, authentication: Authentication = .unprotected,
+    init(credentialId: String, revision: UInt64, key: Data, scope: Scope, secretChatSessionId: String = "main", authentication: Authentication = .unprotected,
          lifetime: Lifetime = .standard, expiresAt: TimeInterval? = nil,
          uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         if lifetime == .ownerManaged {
@@ -144,6 +147,10 @@ public final class PasscodeSession: @unchecked Sendable {
                 preconditionFailure()
             }
         }
+        if lifetime == .settingsScreen {
+            precondition(scope == .settings)
+        }
+        self.secretChatSessionId = secretChatSessionId
         self.credentialId = credentialId
         self.currentRevision = revision
         self.key = key
@@ -237,7 +244,7 @@ public final class PasscodeSession: @unchecked Sendable {
         guard self.applicationAvailable != available else { return }
         self.applicationAvailable = available
         for session in self.registry.allObjects {
-            if !available, session.lifetime == .standard {
+            if !available, session.lifetime != .ownerManaged {
                 session.invalidate()
             } else if available {
                 let waiters = session.availabilityWaiters.values

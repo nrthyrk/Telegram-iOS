@@ -23,6 +23,7 @@ import FaceScanScreen
 
 public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
     if case let .peer(peer) = params.chatLocation {
+        guard SecretChatPasscodeSessionContext.canAccess(accountPeerId: params.context.account.peerId, peerId: peer.id) else { return }
         let _ = params.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer).startStandalone()
     }
     

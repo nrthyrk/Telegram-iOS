@@ -125,7 +125,7 @@ final class MessageHistoryTableFixture {
     /// `anchoredNamespaces`, `initialAnchor`: the history anchors' seed (`MessageHistoryAnchorTests`); none by default.
     /// `holeTags`: tag spaces every hole-tracking peer namespace keeps; `threadHoles`: threads keep holes;
     /// `holePeerNamespaces`: the peer namespaces whose messages keep holes (0 by default).
-    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, holePeerNamespaces: [Int32] = [0]) -> SeedConfiguration {
+    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, holePeerNamespaces: [Int32] = [0], indexedPeerNamespaces: [PeerId.Namespace] = [], summaryTags: @escaping (Peer, Bool) -> PeerSummaryCounterTags = { _, _ in PeerSummaryCounterTags() }) -> SeedConfiguration {
         var messageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]] = [:]
         for peerNamespace in holePeerNamespaces {
             messageHoles[PeerId.Namespace._internalFromInt32Value(peerNamespace)] = [messageNamespace: holeTags]
@@ -141,8 +141,8 @@ final class MessageHistoryTableFixture {
             existingMessageTags: [],
             messageTagsWithSummary: [],
             existingGlobalMessageTags: [],
-            peerNamespacesRequiringMessageTextIndex: [],
-            peerSummaryCounterTags: { _, _ in PeerSummaryCounterTags() },
+            peerNamespacesRequiringMessageTextIndex: indexedPeerNamespaces,
+            peerSummaryCounterTags: summaryTags,
             peerSummaryIsThreadBased: { peer, _ in ((peer as? FixturePeer)?.isForum ?? false, false) },
             additionalChatListIndexNamespace: nil,
             messageNamespacesRequiringGroupStatsValidation: [],

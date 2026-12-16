@@ -136,6 +136,8 @@ public final class AppLockContextImpl: AppLockContext {
     private var lastActiveValue: Bool = false
     private var biometricAuthenticationState = AppLockBiometricAuthenticationState()
     private var suppressAutomaticBiometrics = false
+    private var didCheckDecoyStartupLock = false
+    private var lastSecretSessionId: String?
     
     public init(rootPath: String, window: Window1?, rootController: UIViewController?, applicationBindings: TelegramApplicationBindings, accountManager: AccountManager<TelegramAccountManagerTypes>, presentationDataSignal: Signal<PresentationData, NoError>, lockIconInitialFrame: @escaping () -> CGRect?) {
         assert(Queue.mainQueue().isCurrent())
@@ -160,19 +162,50 @@ public final class AppLockContextImpl: AppLockContext {
             presentationDataSignal,
             applicationBindings.applicationIsActive,
             applicationBindings.applicationInForeground,
-            self.currentState.get()
+            self.currentState.get(),
+            SecretChatPasscodeSessionContext.changes
         )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] accessChallengeData, sharedData, presentationData, isApplicationActive, isApplicationInForeground, state in
+        |> deliverOnMainQueue).startStrict(next: { [weak self] accessChallengeData, sharedData, presentationData, isApplicationActive, isApplicationInForeground, state, _ in
             guard let strongSelf = self else {
                 return
             }
+
+            var state = state
 
             strongSelf.biometricAuthenticationState.update(isApplicationActive: isApplicationActive, isApplicationInForeground: isApplicationInForeground)
             
             let passcodeSettings: PresentationPasscodeSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationPasscodeSettings]?.get(PresentationPasscodeSettings.self) ?? .defaultSettings
 
+            if strongSelf.applicationBindings.isMainApp, let sessions = try? SecretChatPasscodeSessionContext.snapshot() {
+                if let previous = strongSelf.lastSecretSessionId, previous != sessions.activeSessionId,
+                   accessChallengeData.data.isLockable, !state.isManuallyLocked {
+                    // Another process (for example Share) changed the session.
+                    // Reauthenticate instead of showing a stale navigation stack.
+                    state.isManuallyLocked = true
+                    strongSelf.persistPrivacyLock(state)
+                }
+                strongSelf.lastSecretSessionId = sessions.activeSessionId
+            } else if strongSelf.applicationBindings.isMainApp, accessChallengeData.data.isLockable, !state.isManuallyLocked {
+                // An unreadable ownership record is not permission to reuse the
+                // previous session's visible content.
+                state.isManuallyLocked = true
+                strongSelf.persistPrivacyLock(state)
+            }
+            if !strongSelf.didCheckDecoyStartupLock && accessChallengeData.data.isLockable {
+                strongSelf.didCheckDecoyStartupLock = true
+                if accessChallengeData.data.isLockable, let sessions = try? SecretChatPasscodeSessionContext.snapshot(), !sessions.sessions.isEmpty {
+                    state.isManuallyLocked = true
+                    strongSelf.persistPrivacyLock(state)
+                }
+            }
             if !isApplicationInForeground {
                 strongSelf.suppressAutomaticBiometrics = false
+                if accessChallengeData.data.isLockable, passcodeSettings.lockOnBackground, !state.isManuallyLocked {
+                    // Background is distinct from inactive: Face ID and system prompts
+                    // must not lock the app. Persist before iOS can suspend this process.
+                    state.isManuallyLocked = true
+                    strongSelf.persistPrivacyLock(state)
+                }
             }
             
             let timestamp = CFAbsoluteTimeGetCurrent()
@@ -208,12 +241,14 @@ public final class AppLockContextImpl: AppLockContext {
                 strongSelf.autolockTimeout.set(nil)
                 strongSelf.autolockReportTimeout.set(nil)
             } else {
-                if let _ = passcodeSettings.autolockTimeout, !isApplicationActive, !strongSelf.biometricAuthenticationState.suppressCoveringView {
+                if (passcodeSettings.autolockTimeout != nil || passcodeSettings.lockOnBackground), !isApplicationActive, !strongSelf.biometricAuthenticationState.suppressCoveringView {
                     shouldDisplayCoveringView = true
                 }
                 
                 if !isApplicationActive {
-                    if let autolockTimeout = passcodeSettings.autolockTimeout {
+                    if passcodeSettings.lockOnBackground && state.isManuallyLocked {
+                        strongSelf.autolockReportTimeout.set(1)
+                    } else if let autolockTimeout = passcodeSettings.autolockTimeout {
                         strongSelf.autolockReportTimeout.set(autolockTimeout)
                     } else if state.isManuallyLocked {
                         strongSelf.autolockReportTimeout.set(1)
@@ -316,6 +351,20 @@ public final class AppLockContextImpl: AppLockContext {
     deinit {
         self.disposable?.dispose()
         self.autolockTimeoutDisposable?.dispose()
+    }
+
+    private func persistPrivacyLock(_ state: LockState) {
+        self.currentStateValue = state
+        PasscodeSession.setApplicationAvailable(false)
+        self.syncQueue.sync {
+            if let data = try? JSONEncoder().encode(state) {
+                try? data.write(to: URL(fileURLWithPath: appLockStatePath(rootPath: self.rootPath)), options: .atomic)
+            }
+        }
+        Queue.mainQueue().async { [weak self] in
+            guard let self else { return }
+            self.currentState.set(.single(self.currentStateValue))
+        }
     }
 
     public func beginBiometricAuthentication() -> Disposable {
@@ -428,6 +477,7 @@ public final class AppLockContextImpl: AppLockContext {
     }
     
     public func unlock() {
+        self.lastSecretSessionId = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
         self.updateLockState { state in
             var state = state
             

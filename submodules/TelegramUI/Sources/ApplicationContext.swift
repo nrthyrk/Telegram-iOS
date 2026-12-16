@@ -316,6 +316,7 @@ final class AuthorizedApplicationContext {
                     guard let message = item.0.first else {
                         return false
                     }
+                    guard SecretChatPasscodeSessionContext.canAccess(accountPeerId: context.account.peerId, peerId: message.id.peerId) else { return false }
                     if let maybeChatListIndex = chatListIndexMap[message.id.peerId], maybeChatListIndex != nil {
                         return true
                     } else {
@@ -330,6 +331,7 @@ final class AuthorizedApplicationContext {
             }
 
             if let strongSelf = self, let (messages, _, notify, threadData) = messageList.last, let firstMessage = messages.first {
+                guard SecretChatPasscodeSessionContext.canAccess(accountPeerId: context.account.peerId, peerId: firstMessage.id.peerId) else { return }
                 if UIApplication.shared.applicationState == .active {
                     let chatLocation: NavigateToChatControllerParams.Location
                     if let _ = threadData, let threadId = firstMessage.threadId {

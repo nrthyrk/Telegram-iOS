@@ -157,6 +157,7 @@ public class ShareRootControllerImpl {
     
     private let disposable = MetaDisposable()
     private let passcodeDisposable = MetaDisposable()
+    private let privacySessionDisposable = MetaDisposable()
     private var observer1: AnyObject?
     private var observer2: AnyObject?
     
@@ -191,6 +192,7 @@ public class ShareRootControllerImpl {
     deinit {
         self.disposable.dispose()
         self.passcodeDisposable.dispose()
+        self.privacySessionDisposable.dispose()
         if let observer = self.observer1 {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -645,6 +647,16 @@ public class ShareRootControllerImpl {
                                 navigationController.dismiss(animated: false)
                             }
                             strongSelf.currentShareController = shareController
+                            let sessionId = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
+                            strongSelf.privacySessionDisposable.set((SecretChatPasscodeSessionContext.changes |> deliverOnMainQueue).start(next: { [weak strongSelf, weak shareController] in
+                                guard let strongSelf else { return }
+                                let current = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
+                                if current != sessionId {
+                                    shareController?.view.isHidden = true
+                                    shareController?.dismiss()
+                                    strongSelf.getExtensionContext()?.completeRequest(returningItems: nil, completionHandler: nil)
+                                }
+                            }))
                             shareController.navigationPresentation = .default
                             let theme = NavigationControllerTheme(presentationTheme: environment.presentationData.theme)
                             let navigation = NavigationController(mode: .single, theme: NavigationControllerTheme(statusBar: theme.statusBar, navigationBar: theme.navigationBar, emptyAreaColor: .clear, separatorColor: theme.separatorColor, opaqueBackgroundColor: theme.opaqueBackgroundColor))

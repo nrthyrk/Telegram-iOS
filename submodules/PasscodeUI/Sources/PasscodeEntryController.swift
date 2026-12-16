@@ -249,6 +249,9 @@ public final class PasscodeEntryController: ViewController {
                 case .none, .secured: break
                 }
                 let reference = passcodeCredentialReference(from: challenge)
+                if scope == .appUnlock {
+                    return try PasscodeCredentialStore.shared.verifyApplicationPasscode(code, reference: reference, scope: scope)
+                }
                 return try PasscodeCredentialStore.shared.verify(code, reference: reference, scope: scope, lifetime: lifetime)
             }
             DispatchQueue.main.async {
@@ -263,16 +266,26 @@ public final class PasscodeEntryController: ViewController {
                     if self.authenticated != nil {
                         self.finishAuthentication(.success(session))
                     } else {
-                        session.invalidate()
-                        if self.completed != nil {
-                            self.finishAuthentication(.success(nil))
-                        } else {
-                            self.appLockContext.unlock()
+                        do { try PasscodeCredentialStore.shared.validateApplicationUnlock(session) }
+                        catch {
+                            session.invalidate()
+                            self.controllerNode.resetInput()
+                            self.controllerNode.updateCredentialError(true)
+                            return
                         }
-                        let isMainApp = self.applicationBindings.isMainApp
-                        let _ = updatePresentationPasscodeSettingsInteractively(accountManager: self.accountManager, { settings in
-                            isMainApp ? settings.withUpdatedBiometricsDomainState(LocalAuth.evaluatedPolicyDomainState) : settings.withUpdatedShareBiometricsDomainState(LocalAuth.evaluatedPolicyDomainState)
-                        }).start()
+                        let sessionId = session.secretChatSessionId
+                        session.invalidate()
+                        self.unlockApplication(sessionId: sessionId) { [weak self] in
+                            guard let self else { return }
+                            if self.completed != nil { self.finishAuthentication(.success(nil)) }
+                            else { self.appLockContext.unlock() }
+                            if sessionId == SecretChatPasscodeSessions.mainSessionId {
+                                let isMainApp = self.applicationBindings.isMainApp
+                                let _ = updatePresentationPasscodeSettingsInteractively(accountManager: self.accountManager, { settings in
+                                    isMainApp ? settings.withUpdatedBiometricsDomainState(LocalAuth.evaluatedPolicyDomainState) : settings.withUpdatedShareBiometricsDomainState(LocalAuth.evaluatedPolicyDomainState)
+                                }).start()
+                            }
+                        }
                     }
                 case let .failure(error):
                     switch error as? PasscodeError ?? .unavailable {
@@ -384,6 +397,24 @@ public final class PasscodeEntryController: ViewController {
         self.controllerNode.activateInput()
     }
     
+    private func unlockApplication(sessionId: String, preservingCurrentSession: Bool = false, completed: @escaping () -> Void) {
+        let generation = self.authenticationLifecycle.generation
+        self.checkingCode = true
+        self.controllerNode.isUserInteractionEnabled = false
+        SecretChatPasscodeSessionContext.activate(sessionId, preservingCurrentSession: preservingCurrentSession) { [weak self] result in
+            guard let self, self.authenticationLifecycle.acceptsResult(generation: generation) else { return }
+            self.checkingCode = false
+            self.controllerNode.isUserInteractionEnabled = true
+            switch result {
+            case .success: completed()
+            case .failure:
+                self.hasOngoingBiometricsRequest = false
+                self.controllerNode.resetInput()
+                self.controllerNode.updateCredentialError(true)
+            }
+        }
+    }
+
     public func requestBiometrics(force: Bool = false) {
         guard self.authenticationLifecycle.canAuthenticate else { return }
         if self.authenticateBiometrics != nil {
@@ -414,6 +445,12 @@ public final class PasscodeEntryController: ViewController {
             }
         }
         
+        // Capture the realm before Face ID. A concurrent session change must
+        // reject this attempt instead of granting access to a different realm.
+        guard let sessionId = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId else {
+            self.controllerNode.updateCredentialError(true)
+            return
+        }
         self.hasOngoingBiometricsRequest = true
         let generation = self.authenticationLifecycle.generation
         let biometricAuthentication = self.appLockContext.beginBiometricAuthentication()
@@ -439,8 +476,10 @@ public final class PasscodeEntryController: ViewController {
             }
             
             if result {
-                strongSelf.controllerNode.animateSuccess()
-                
+                // Biometrics reopens only the realm that requested it.
+                strongSelf.unlockApplication(sessionId: sessionId, preservingCurrentSession: true) { [weak strongSelf] in
+                    guard let strongSelf else { return }
+                    strongSelf.controllerNode.animateSuccess()
                 if strongSelf.completed != nil {
                     Queue.mainQueue().after(1.5) { [weak self] in
                         guard let self, self.authenticationLifecycle.acceptsResult(generation: generation) else {
@@ -452,6 +491,7 @@ public final class PasscodeEntryController: ViewController {
                 } else {
                     strongSelf.appLockContext.unlock()
                     strongSelf.hasOngoingBiometricsRequest = false
+                }
                 }
             } else {
                 strongSelf.hasOngoingBiometricsRequest = false
@@ -622,7 +662,8 @@ public func passcodeEntryController(
             biometrics = .enabled(nil)
             #else
             if let passcodeSettings = passcodeSettings, passcodeSettings.enableBiometrics {
-                biometrics = .enabled(applicationBindings.isMainApp ? passcodeSettings.biometricsDomainState : passcodeSettings.shareBiometricsDomainState)
+                let state = applicationBindings.isMainApp ? passcodeSettings.biometricsDomainState : (passcodeSettings.shareBiometricsDomainState ?? passcodeSettings.biometricsDomainState)
+                biometrics = state == nil && !applicationBindings.isMainApp ? .none : .enabled(state)
             } else {
                 biometrics = .none
             }

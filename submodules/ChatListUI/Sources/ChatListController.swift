@@ -95,6 +95,7 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
 }
 
 public class ChatListControllerImpl: TelegramBaseController, ChatListController, ChatListMenuHost {
+    private let secretSessionDisposable = MetaDisposable()
     /// iPhone Duo: this screen lays out its own side column, back button included.
     override public var placesNavigationButtonInSideColumn: Bool {
         return false
@@ -660,6 +661,15 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             self.globalControlPanelsContextState = state
             self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
         })
+        var displayedSession = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
+        self.secretSessionDisposable.set((SecretChatPasscodeSessionContext.changes |> deliverOnMainQueue).start(next: { [weak self] in
+            let next = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
+            if displayedSession != next {
+                displayedSession = next
+                self?.deactivateSearch(animated: false)
+            }
+        }))
+
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -667,6 +677,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     deinit {
+        self.secretSessionDisposable.dispose()
         self.openMessageFromSearchDisposable.dispose()
         self.sideListTopicIconsDisposable?.dispose()
         self.badgeDisposable?.dispose()

@@ -374,6 +374,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     private let energyUsageAutomaticDisposable = MetaDisposable()
     private var webProxyCarrierHost: WebProxyCarrierWindowHost?
+    private let secretChatSessionDisposable = MetaDisposable()
     
     init(mainWindow: Window1?, sharedContainerPath: String, basePath: String, encryptionParameters: EngineValueBoxEncryptionParameters, accountManager: AccountManager<TelegramAccountManagerTypes>, appLockContext: AppLockContext, notificationController: NotificationContainerController?, applicationBindings: TelegramApplicationBindings, initialPresentationDataAndSettings: InitialPresentationDataAndSettings, networkArguments: NetworkInitializationArguments, hasInAppPurchases: Bool, rootPath: String, legacyBasePath: String?, apsNotificationToken: Signal<Data?, NoError>, voipNotificationToken: Signal<Data?, NoError>, firebaseSecretStream: Signal<[String: String], NoError>, setNotificationCall: @escaping (PresentationCall?) -> Void, navigateToChat: @escaping (AccountRecordId, EnginePeer.Id, EngineMessage.Id?, Bool) -> Void, displayUpgradeProgress: @escaping (Float?) -> Void = { _ in }, appDelegate: AppDelegate?, testingEnvironment: Bool = false) {
         assert(Queue.mainQueue().isCurrent())
@@ -1278,10 +1279,50 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 eventView.overrideUserInterfaceStyle = userInterfaceStyle
             }
         }*/
+        var previousSecretSession = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
+        var previousDecoys: Set<String>?
+        self.secretChatSessionDisposable.set((SecretChatPasscodeSessionContext.changes |> deliverOnMainQueue).start(next: { [weak self] in
+            guard let self, let snapshot = try? SecretChatPasscodeSessionContext.snapshot() else { return }
+            let ids = Set(snapshot.sessions.map(\.id))
+            if previousSecretSession != snapshot.activeSessionId {
+                // Discard open secret-chat screens, search results and media
+                // overlays while the passcode overlay still covers the window.
+                if let root = self.mainWindow?.viewController as? TelegramRootController {
+                    root.chatListController?.deactivateSearch(animated: false)
+                    root.popToRoot(animated: false)
+                    root.openChatsController(activateSearch: false)
+                }
+                var overlays: [ViewController] = []
+                self.mainWindow?.forEachViewController({ candidate in
+                    if let controller = candidate as? ViewController, !(controller is PasscodeEntryController) { overlays.append(controller) }
+                    return true
+                }, excludeNavigationSubControllers: true)
+                for controller in overlays {
+                    controller.view.isHidden = true
+                    controller.dismiss()
+                }
+                self.mediaManager.playlistControl(.playback(.pause), type: nil)
+            }
+            if previousSecretSession != snapshot.activeSessionId || previousDecoys != ids {
+                UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+                    let ids = notifications.compactMap { notification -> String? in
+                        let info = notification.request.content.userInfo
+                        if info["encryption_id"] != nil { return notification.request.identifier }
+                        if let raw = info["peerId"] as? String, let value = Int64(raw), EnginePeer.Id(value).namespace == Namespaces.Peer.SecretChat { return notification.request.identifier }
+                        return nil
+                    }
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+                }
+            }
+            previousSecretSession = snapshot.activeSessionId
+            previousDecoys = ids
+        }))
+
     }
     
     deinit {
         assertionFailure("SharedAccountContextImpl is not supposed to be deallocated")
+        self.secretChatSessionDisposable.dispose()
         self.registeredNotificationTokensDisposable.dispose()
         self.presentationDataDisposable.dispose()
         self.automaticMediaDownloadSettingsDisposable.dispose()
@@ -2126,6 +2167,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func navigateToChat(accountId: AccountRecordId, peerId: EnginePeer.Id, messageId: EngineMessage.Id?) {
+        if peerId.namespace == Namespaces.Peer.SecretChat {
+            guard let context = self.activeAccountsValue?.accounts.first(where: { $0.0 == accountId })?.1,
+                  SecretChatPasscodeSessionContext.canAccess(accountPeerId: context.account.peerId, peerId: peerId) else { return }
+        }
         self.navigateToChatImpl(accountId, peerId, messageId, true)
     }
     

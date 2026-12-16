@@ -363,6 +363,7 @@ private final class PasscodeOptionsScreenModel {
     }
 
     private func confirmDisablePasscode(protectionEnabled: Bool) {
+        guard passcodeRemovalAllowed(context: self.context) else { return }
         let generation = self.sessionState.generation
         let presentationData = self.presentationData
         let alert = textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: presentationData.strings.PasscodeSettings_TurnPasscodeOff, text: protectionEnabled ? presentationData.strings.PasscodeSettings_TurnOffWalletProtectionWarning : presentationData.strings.PasscodeSettings_TurnPasscodeOff, actions: [
@@ -521,6 +522,16 @@ private final class PasscodeOptionsScreenModel {
         self.updateState()
         let _ = updatePresentationPasscodeSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { current in
             return current.withUpdatedAutolockTimeout(value)
+        }).start()
+    }
+
+    func changeLockOnBackground(_ value: Bool) {
+        guard !self.isClosed, var data = self.state.data else { return }
+        data.presentationSettings = data.presentationSettings.withUpdatedLockOnBackground(value)
+        self.state.data = data
+        self.updateState()
+        let _ = updatePresentationPasscodeSettingsInteractively(accountManager: self.context.sharedContext.accountManager, {
+            $0.withUpdatedLockOnBackground(value)
         }).start()
     }
 
@@ -868,6 +879,32 @@ private final class PasscodeOptionsScreenComponent: Component {
                             action: nil
                         ))))
                     }
+                    telegramItems.append(AnyComponentWithIdentity(id: "lockOnBackground", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        title: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: "Lock When Backgrounded",
+                                font: actionFont,
+                                textColor: theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 0
+                        )),
+                        accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: data.presentationSettings.lockOnBackground, action: { [weak self] value in
+                            self?.component?.model.changeLockOnBackground(value)
+                        })),
+                        action: nil
+                    ))))
+                    telegramItems.append(AnyComponentWithIdentity(id: "decoys", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        title: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "Decoy Passcodes", font: actionFont, textColor: theme.list.itemPrimaryTextColor)), maximumNumberOfLines: 0)),
+                        accessory: .arrow,
+                        action: { [weak self] _ in
+                            guard let model = self?.component?.model else { return }
+                            model.controller?.push(decoyPasscodeSettingsController(context: model.context, session: model.sessionState.session))
+                        }
+                    ))))
                     updateSection(self.telegramSection, header: strings.PasscodeSettings_LockTelegram.uppercased(), footer: nil, items: telegramItems)
 
                     if WalletConfiguration.with(appConfiguration: component.model.context.currentAppConfiguration.with { $0 }).isAvailable {

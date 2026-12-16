@@ -22,13 +22,17 @@ private final class PasscodeOptionsControllerArguments {
     let turnPasscodeOff: () -> Void
     let changePasscode: () -> Void
     let changePasscodeTimeout: () -> Void
+    let manageDecoys: () -> Void
+    let changeLockOnBackground: (Bool) -> Void
     let changeTouchId: (Bool) -> Void
     let changeWalletProtection: (Bool, Bool) -> Void
     
-    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void) {
+    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeLockOnBackground: @escaping (Bool) -> Void, manageDecoys: @escaping () -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void) {
         self.turnPasscodeOff = turnPasscodeOff
         self.changePasscode = changePasscode
         self.changePasscodeTimeout = changePasscodeTimeout
+        self.manageDecoys = manageDecoys
+        self.changeLockOnBackground = changeLockOnBackground
         self.changeTouchId = changeTouchId
         self.changeWalletProtection = changeWalletProtection
     }
@@ -67,12 +71,14 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
     case walletInfo(PresentationTheme, String)
     case autoLock(PresentationTheme, String, String)
     case touchId(PresentationTheme, String, Bool)
+    case lockOnBackground(PresentationTheme, String, Bool)
+    case decoys(PresentationTheme, String)
     
     var section: ItemListSectionId {
         switch self {
             case .togglePasscode, .changePasscode, .settingInfo:
                 return PasscodeOptionsSection.setting.rawValue
-            case .telegramHeader, .autoLock, .touchId:
+            case .telegramHeader, .autoLock, .touchId, .lockOnBackground, .decoys:
                 return PasscodeOptionsSection.options.rawValue
             case .walletHeader, .walletPasscode, .walletBiometrics, .walletInfo:
                 return PasscodeOptionsSection.wallet.rawValue
@@ -90,10 +96,12 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
             case .telegramHeader: return 3
             case .autoLock: return 4
             case .touchId: return 5
-            case .walletHeader: return 6
-            case .walletPasscode: return 7
-            case .walletBiometrics: return 8
-            case .walletInfo: return 9
+            case .lockOnBackground: return 6
+            case .decoys: return 7
+            case .walletHeader: return 8
+            case .walletPasscode: return 9
+            case .walletBiometrics: return 10
+            case .walletInfo: return 11
         }
     }
     
@@ -139,6 +147,12 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .decoys(theme, text):
+                if case let .decoys(otherTheme, otherText) = rhs { return theme === otherTheme && text == otherText }
+                return false
+            case let .lockOnBackground(theme, text, value):
+                if case let .lockOnBackground(otherTheme, otherText, otherValue) = rhs { return theme === otherTheme && text == otherText && value == otherValue }
+                return false
             case let .touchId(lhsTheme, lhsText, lhsValue):
                 if case let .touchId(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
                     return true
@@ -182,6 +196,12 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.changePasscodeTimeout()
                 }, tag: PasscodeOptionsEntryTag.autolock)
+            case let .decoys(_, title):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: arguments.manageDecoys)
+            case let .lockOnBackground(_, title, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.changeLockOnBackground(value)
+                })
             case let .touchId(_, title, value):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.changeTouchId(value)
@@ -288,6 +308,8 @@ private func passcodeOptionsControllerEntries(context: AccountContext, presentat
                         entries.append(.touchId(presentationData.theme, presentationData.strings.PasscodeSettings_UnlockWithFaceId, passcodeOptionsData.presentationSettings.enableBiometrics))
                 }
             }
+            entries.append(.lockOnBackground(presentationData.theme, "Lock When Backgrounded", passcodeOptionsData.presentationSettings.lockOnBackground))
+            entries.append(.decoys(presentationData.theme, "Decoy Passcodes"))
             if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
                 entries.append(.walletHeader(presentationData.theme, presentationData.strings.PasscodeSettings_LockWallet.uppercased()))
                 let protectionEnabled = state.protection?.enabled == true
@@ -305,6 +327,9 @@ private func passcodeOptionsControllerEntries(context: AccountContext, presentat
 }
 
 public func passcodeOptionsController(context: AccountContext, focusOnItemTag: PasscodeOptionsEntryTag? = nil, settingsSession: PasscodeSession? = nil) -> ViewController {
+    if let settingsSession, settingsSession.secretChatSessionId != SecretChatPasscodeSessions.mainSessionId {
+        return decoyPasscodeSettingsController(context: context, session: settingsSession)
+    }
     var currentState = PasscodeOptionsControllerState()
     let initialState = currentState
     let sessionState = PasscodeSettingsSessionState(session: settingsSession)
@@ -514,6 +539,7 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
     }
 
     let arguments = PasscodeOptionsControllerArguments(turnPasscodeOff: {
+        guard passcodeRemovalAllowed(context: context) else { return }
         guard !sessionState.isUpdating else {
             return
         }
@@ -681,6 +707,15 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
                 return current.withUpdatedEnableBiometrics(value)
             }).start()
         })
+    }, changeLockOnBackground: { [passcodeOptionsDataPromise] value in
+        let _ = (passcodeOptionsDataPromise.get() |> take(1)).start(next: { [weak passcodeOptionsDataPromise] data in
+            passcodeOptionsDataPromise?.set(.single(data.withUpdatedPresentationSettings(data.presentationSettings.withUpdatedLockOnBackground(value))))
+            let _ = updatePresentationPasscodeSettingsInteractively(accountManager: context.sharedContext.accountManager, {
+                $0.withUpdatedLockOnBackground(value)
+            }).start()
+        })
+    }, manageDecoys: {
+        pushControllerImpl?(decoyPasscodeSettingsController(context: context, session: sessionState.session))
     }, changeWalletProtection: { biometrics, enabled in
         changeWalletProtection(biometrics, enabled)
     })
@@ -787,6 +822,6 @@ public func passcodeOptionsAccessController(context: AccountContext, preferredMo
             introController = controller
             return controller
         }
-        return settingsPasscodeSessionController(context: context, preferredModalWidth: preferredModalWidth, completion: authorizationCompleted)
+        return settingsPasscodeSessionController(context: context, preferredModalWidth: preferredModalWidth, allowDecoyPasscodes: true, completion: authorizationCompleted)
     }
 }

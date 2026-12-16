@@ -200,7 +200,12 @@ final class PasscodeKeychain: PasscodeStorage {
             }
             insert[kSecAttrAccessControl as String] = acl
         } else {
-            insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            if account == "application-sessions" || account == "application-sessions-pending" {
+                // Contains ownership metadata only, never credential/resource keys.
+                insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            } else {
+                insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            }
         }
         let status = SecItemAdd(insert as CFDictionary, nil)
         if biometric, status == errSecMissingEntitlement {
@@ -251,7 +256,18 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         return self.changesPipe.signal()
     }
 
+    struct DecoyCredential: Codable {
+        let id: String
+        let parentId: String
+        let salt: Data
+        let iterations: Int
+        let wrappedKey: Data
+    }
+
     struct Record: Codable {
+        var decoys: [DecoyCredential]?
+        var applicationSessionData: Data?
+        var applicationSessionTransactionId: String?
         var version = 1
         var id: String
         var revision: UInt64 = 1
@@ -269,9 +285,22 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
 
         enum CodingKeys: String, CodingKey {
             case version, id, revision, managedPasscode, kind, salt, iterations, databaseTransactionId
+            case decoys, applicationSessionData, applicationSessionTransactionId
             case wrappedKey, unprotectedKey, biometricAccount, pendingBiometricAccount, biometricCleanup
             case protectionEnabled = "walletProtection"
         }
+    }
+
+    /// Metadata is available after first device unlock so background invitations
+    /// can be assigned while the credential/resource keys remain WhenUnlocked.
+    private struct SessionMetadata: Codable {
+        var transactionId: String?
+        var data: Data?
+    }
+
+    private struct SessionMetadataJournal: Codable {
+        let previous: SessionMetadata
+        let proposed: SessionMetadata
     }
 
     private struct Attempts: Codable {
@@ -331,6 +360,8 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         try self.serialized {
             PasscodeSession.invalidateAll()
             try removingProtectedData()
+            try self.storage.remove("application-sessions")
+            try self.storage.remove("application-sessions-pending")
             try self.storage.remove("attempts")
             try self.storage.write(PasscodeCrypto.random(32), account: "device", biometric: false)
             let record = Record(id: UUID().uuidString, managedPasscode: true, unprotectedKey: try PasscodeCrypto.random(32))
@@ -346,6 +377,8 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         try self.serialized { () throws -> Never in
             PasscodeSession.invalidateAll()
             try removingProtectedData()
+            try self.storage.remove("application-sessions")
+            try self.storage.remove("application-sessions-pending")
             try self.storage.remove("attempts")
             try self.storage.remove("device")
             try self.storage.remove("credential")
@@ -389,6 +422,22 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
               !value.protectionEnabled || (value.kind != nil && value.unprotectedKey == nil),
               value.protectionEnabled || value.unprotectedKey?.count == 32 else {
             throw PasscodeError.corrupted
+        }
+        let decoys = value.decoys ?? []
+        let ids = Set(decoys.map(\.id))
+        guard ids.count == decoys.count, !ids.contains("main"), !ids.contains(""),
+              decoys.isEmpty || value.kind != nil,
+              decoys.allSatisfy({ $0.salt.count == 16 && $0.wrappedKey.count == 60 && (PasscodeCrypto.minimumIterations ... PasscodeCrypto.maximumIterations).contains($0.iterations) }) else {
+            throw PasscodeError.corrupted
+        }
+        let parents = Dictionary(uniqueKeysWithValues: decoys.map { ($0.id, $0.parentId) })
+        for decoy in decoys {
+            var current = decoy.id
+            var visited = Set<String>()
+            while current != "main" {
+                guard visited.insert(current).inserted, let parent = parents[current] else { throw PasscodeError.corrupted }
+                current = parent
+            }
         }
         return value
     }
@@ -488,10 +537,23 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
     }
 
     public func verify(_ code: String, reference: PasscodeCredentialReference? = nil, scope: PasscodeSession.Scope, lifetime: PasscodeSession.Lifetime = .standard) throws -> PasscodeSession {
+        return try self.verifyCredential(code, reference: reference, scope: scope, lifetime: lifetime, allowDecoys: false)
+    }
+
+    /// Decoys are accepted only at the app lock and passcode-settings gates.
+    /// A decoy receives an independent random key and can never authorize the
+    /// primary credential's wallet or resource operations.
+    public func verifyApplicationPasscode(_ code: String, reference: PasscodeCredentialReference? = nil, scope: PasscodeSession.Scope) throws -> PasscodeSession {
+        guard scope == .appUnlock || scope == .settings else { throw PasscodeError.authenticationRequired }
+        return try self.verifyCredential(code, reference: reference, scope: scope, lifetime: .standard, allowDecoys: true)
+    }
+
+    private func verifyCredential(_ code: String, reference: PasscodeCredentialReference?, scope: PasscodeSession.Scope, lifetime: PasscodeSession.Lifetime, allowDecoys: Bool) throws -> PasscodeSession {
         if case let .resource(namespace) = scope, namespace.isEmpty { throw PasscodeError.authenticationRequired }
         if lifetime == .ownerManaged {
             guard case .resource = scope else { throw PasscodeError.authenticationRequired }
         }
+        if lifetime == .settingsScreen, scope != .settings { throw PasscodeError.authenticationRequired }
         return try self.serialized {
             guard let record = try self.load(), let kind = record.kind, let salt = record.salt,
                   let iterations = record.iterations, let wrapped = record.wrappedKey else { throw PasscodeError.authenticationRequired }
@@ -501,16 +563,209 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
             guard remaining == 0 else { throw PasscodeError.cooldown(remaining) }
             var kek = try PasscodeCrypto.derive(code: kind.normalize(code), deviceSecret: self.deviceSecret(), salt: salt, iterations: iterations)
             defer { kek.resetBytes(in: 0 ..< kek.count) }
-            let key: Data
-            do { key = try PasscodeCrypto.open(wrapped, key: kek, context: "credential.v1:\(record.id):\(kind.rawValue)") }
-            catch {
+            var authenticated: (id: String, key: Data)?
+            if let key = try? PasscodeCrypto.open(wrapped, key: kek, context: "credential.v1:\(record.id):\(kind.rawValue)") {
+                authenticated = ("main", key)
+            }
+            if allowDecoys {
+                for decoy in record.decoys ?? [] {
+                    var decoyKEK = try PasscodeCrypto.derive(code: kind.normalize(code), deviceSecret: self.deviceSecret(), salt: decoy.salt, iterations: decoy.iterations)
+                    defer { decoyKEK.resetBytes(in: 0 ..< decoyKEK.count) }
+                    if let key = try? PasscodeCrypto.open(decoy.wrappedKey, key: decoyKEK, context: "decoy.v1:\(record.id):\(decoy.id)") {
+                        // Duplicate credentials are corruption, not an arbitrary
+                        // choice of which session to reveal.
+                        guard authenticated == nil else { throw PasscodeError.corrupted }
+                        authenticated = (decoy.id, key)
+                    }
+                }
+            }
+            guard let authenticated else {
                 attempts.count = min(1_000_000, attempts.count + 1)
                 attempts.deadline = attempts.count >= 6 ? self.clock().uptime + 60 : 0
                 try self.storage.write(JSONEncoder().encode(attempts), account: "attempts", biometric: false)
                 throw PasscodeError.invalidCode
             }
-            try self.storage.remove("attempts")
-            return PasscodeSession(credentialId: record.id, revision: record.revision, key: key, scope: scope, authentication: .passcode, lifetime: lifetime)
+            if authenticated.id == "main" { try self.storage.remove("attempts") }
+            let credentialId = authenticated.id == "main" ? record.id : record.id + ":" + authenticated.id
+            return PasscodeSession(credentialId: credentialId, revision: record.revision, key: authenticated.key, scope: scope, secretChatSessionId: authenticated.id, authentication: .passcode, lifetime: lifetime)
+        }
+    }
+
+    public func validateApplicationUnlock(_ session: PasscodeSession) throws {
+        try session.require(scope: .appUnlock, passcode: true)
+        try self.serialized {
+            guard let record = try self.load(), session.isValid, session.revision == record.revision else { throw PasscodeError.staleAuthorization }
+            if session.secretChatSessionId == "main" { _ = try self.validatedRecord(session) }
+            else {
+                guard session.credentialId == record.id + ":" + session.secretChatSessionId,
+                      (record.decoys ?? []).contains(where: { $0.id == session.secretChatSessionId }) else { throw PasscodeError.staleAuthorization }
+            }
+        }
+    }
+
+    private func sessionMetadata() throws -> SessionMetadata {
+        if let pending = try self.storage.read("application-sessions-pending", context: nil) {
+            let journal = try JSONDecoder().decode(SessionMetadataJournal.self, from: pending)
+            // A crash between the two Keychain writes is resolved against the
+            // credential's commit marker. If locked, throw and fail closed until
+            // the device unlocks; never guess whether a subtree was deleted.
+            let record = try self.load()
+            let committed = record?.applicationSessionTransactionId == journal.proposed.transactionId
+            let resolved = committed ? journal.proposed : journal.previous
+            try self.storage.write(JSONEncoder().encode(resolved), account: "application-sessions", biometric: false)
+            try self.storage.remove("application-sessions-pending")
+        }
+        if let bytes = try self.storage.read("application-sessions", context: nil) {
+            let metadata = try JSONDecoder().decode(SessionMetadata.self, from: bytes)
+            guard metadata.transactionId == nil || metadata.data != nil else { throw PasscodeError.corrupted }
+            return metadata
+        }
+        let record = try self.load()
+        // A checkpoint can predate background chat bindings. Once this storage
+        // format has committed a decoy, losing its canonical metadata must not
+        // silently reassign unknown chats to main. Legacy records have no marker.
+        guard record?.applicationSessionTransactionId == nil || (record?.decoys ?? []).isEmpty else { throw PasscodeError.corrupted }
+        let initial = SessionMetadata(transactionId: record?.applicationSessionTransactionId, data: record?.applicationSessionData)
+        try self.storage.write(JSONEncoder().encode(initial), account: "application-sessions", biometric: false)
+        return initial
+    }
+
+    private func commitSessionMetadata(record: inout Record, data: Data) throws {
+        let previous = try self.sessionMetadata()
+        let proposed = SessionMetadata(transactionId: UUID().uuidString, data: data)
+        let journal = SessionMetadataJournal(previous: previous, proposed: proposed)
+        try self.storage.write(JSONEncoder().encode(journal), account: "application-sessions-pending", biometric: false)
+        record.applicationSessionData = data
+        record.applicationSessionTransactionId = proposed.transactionId
+        do {
+            try self.save(record)
+        } catch {
+            // Handles both pre-write failures and an error after a committed
+            // write. A failed recovery leaves the journal for the next launch.
+            _ = try? self.sessionMetadata()
+            throw error
+        }
+        try self.storage.write(JSONEncoder().encode(proposed), account: "application-sessions", biometric: false)
+        try self.storage.remove("application-sessions-pending")
+    }
+
+    public func applicationSessionsData() throws -> Data? {
+        return try self.serialized { try self.sessionMetadata().data }
+    }
+
+    public func updateApplicationSessionsData(_ transform: (Data?) throws -> Data) throws {
+        try self.serialized {
+            var metadata = try self.sessionMetadata()
+            let data = try transform(metadata.data)
+            if data != metadata.data {
+                metadata.data = data
+                try self.storage.write(JSONEncoder().encode(metadata), account: "application-sessions", biometric: false)
+            }
+        }
+    }
+
+    private func validateApplicationSettingsSession(_ session: PasscodeSession, record: Record) throws {
+        try session.require(scope: .settings, passcode: true)
+        guard session.isValid, session.revision == record.revision else { throw PasscodeError.staleAuthorization }
+        if session.secretChatSessionId == "main" {
+            _ = try self.validatedRecord(session)
+        } else {
+            guard session.credentialId == record.id + ":" + session.secretChatSessionId,
+                  (record.decoys ?? []).contains(where: { $0.id == session.secretChatSessionId }) else { throw PasscodeError.staleAuthorization }
+        }
+    }
+
+    /// Give a child settings screen independent ownership of its authorization.
+    /// Closing the parent must not revoke the child's token. The child must close
+    /// its session on leaving; application lock/background also revokes it.
+    public func retainApplicationSettingsSession(_ session: PasscodeSession) throws -> PasscodeSession {
+        return try self.serialized {
+            guard let record = try self.load() else { throw PasscodeError.authenticationRequired }
+            try self.validateApplicationSettingsSession(session, record: record)
+            return try session.withKey { key in
+                PasscodeSession(credentialId: session.credentialId, revision: record.revision, key: key,
+                    scope: .settings, secretChatSessionId: session.secretChatSessionId,
+                    authentication: .passcode, lifetime: .settingsScreen)
+            }
+        }
+    }
+
+    /// The transform must update the ownership tree using the supplied new ID.
+    /// Both bytes and credential commit as one Keychain record.
+    public func addDecoyPasscode(_ code: String, session: PasscodeSession, transform: (Data?, String) throws -> Data) throws -> String {
+        return try self.serialized {
+            guard var record = try self.load(), let kind = record.kind else { throw PasscodeError.authenticationRequired }
+            try self.validateApplicationSettingsSession(session, record: record)
+            let normalized = kind.normalize(code)
+            switch kind {
+            case .digits4, .digits6:
+                let length = kind == .digits4 ? 4 : 6
+                guard normalized.count == length, normalized.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { throw PasscodeError.invalidCode }
+            case .alphanumeric:
+                guard !normalized.isEmpty else { throw PasscodeError.invalidCode }
+            }
+            // A decoy holder must not use uniqueness checks as an unlimited
+            // guessing oracle for the main PIN. Restricted mutations share the
+            // authentication cooldown and a known decoy cannot reset it.
+            if session.secretChatSessionId != "main" {
+                var attempts = try self.attempts()
+                let remaining = Int(max(0, min(60, ceil(attempts.deadline - self.clock().uptime))))
+                guard remaining == 0 else { throw PasscodeError.cooldown(remaining) }
+                attempts.count = min(1_000_000, attempts.count + 1)
+                attempts.deadline = attempts.count >= 6 ? self.clock().uptime + 60 : 0
+                try self.storage.write(JSONEncoder().encode(attempts), account: "attempts", biometric: false)
+            }
+            // Never store passcode text or a fast hash of it.
+            if let salt = record.salt, let iterations = record.iterations, let wrapped = record.wrappedKey {
+                var kek = try PasscodeCrypto.derive(code: normalized, deviceSecret: self.deviceSecret(), salt: salt, iterations: iterations)
+                defer { kek.resetBytes(in: 0 ..< kek.count) }
+                guard (try? PasscodeCrypto.open(wrapped, key: kek, context: "credential.v1:\(record.id):\(kind.rawValue)")) == nil else { throw PasscodeError.invalidCode }
+            }
+            for decoy in record.decoys ?? [] {
+                var kek = try PasscodeCrypto.derive(code: normalized, deviceSecret: self.deviceSecret(), salt: decoy.salt, iterations: decoy.iterations)
+                defer { kek.resetBytes(in: 0 ..< kek.count) }
+                guard (try? PasscodeCrypto.open(decoy.wrappedKey, key: kek, context: "decoy.v1:\(record.id):\(decoy.id)")) == nil else { throw PasscodeError.invalidCode }
+            }
+            let id = UUID().uuidString
+            let salt = try PasscodeCrypto.random(16)
+            let iterations = self.iterationCount()
+            var kek = try PasscodeCrypto.derive(code: normalized, deviceSecret: self.deviceSecret(), salt: salt, iterations: iterations)
+            defer { kek.resetBytes(in: 0 ..< kek.count) }
+            let wrapped = try PasscodeCrypto.seal(PasscodeCrypto.random(32), key: kek, context: "decoy.v1:\(record.id):\(id)")
+            let metadata = try self.sessionMetadata()
+            let sessionData = try transform(metadata.data, id)
+            var decoys = record.decoys ?? []
+            decoys.append(DecoyCredential(id: id, parentId: session.secretChatSessionId, salt: salt, iterations: iterations, wrappedKey: wrapped))
+            record.decoys = decoys
+            try self.validateApplicationSettingsSession(session, record: record)
+            try self.commitSessionMetadata(record: &record, data: sessionData)
+            return id
+        }
+    }
+
+    public func removeDecoyPasscode(_ id: String, session: PasscodeSession, transform: (Data?, Set<String>) throws -> Data) throws {
+        try self.serialized {
+            guard var record = try self.load() else { throw PasscodeError.authenticationRequired }
+            try self.validateApplicationSettingsSession(session, record: record)
+            let decoys = record.decoys ?? []
+            var manageable: Set<String> = [session.secretChatSessionId]
+            while true {
+                let next = Set(decoys.filter { manageable.contains($0.parentId) }.map(\.id)).subtracting(manageable)
+                guard !next.isEmpty else { break }
+                manageable.formUnion(next)
+            }
+            guard id != session.secretChatSessionId, manageable.contains(id) else { throw PasscodeError.authenticationRequired }
+            var removed: Set<String> = [id]
+            while true {
+                let next = Set(decoys.filter { removed.contains($0.parentId) }.map(\.id)).subtracting(removed)
+                guard !next.isEmpty else { break }
+                removed.formUnion(next)
+            }
+            let metadata = try self.sessionMetadata()
+            let sessionData = try transform(metadata.data, removed)
+            record.decoys = decoys.filter { !removed.contains($0.id) }
+            try self.validateApplicationSettingsSession(session, record: record)
+            try self.commitSessionMetadata(record: &record, data: sessionData)
         }
     }
 
@@ -534,7 +789,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
     }
 
     public func unprotectedSession(namespace: String, lifetime: PasscodeSession.Lifetime = .standard) throws -> PasscodeSession {
-        guard !namespace.isEmpty else { throw PasscodeError.authenticationRequired }
+        guard !namespace.isEmpty, lifetime != .settingsScreen else { throw PasscodeError.authenticationRequired }
         return try self.serialized {
             let record = try self.existingOrCreate()
             guard !record.protectionEnabled, let key = record.unprotectedKey else { throw PasscodeError.authenticationRequired }
@@ -568,6 +823,12 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         if let access { try self.requirePasscodeManagement(access) }
         var record = try self.existingOrCreate()
         let isInitialSetup = record.kind == nil
+        if !(record.decoys ?? []).isEmpty, record.kind != kind { throw PasscodeError.authenticationRequired }
+        for decoy in record.decoys ?? [] {
+            var kek = try PasscodeCrypto.derive(code: kind.normalize(code), deviceSecret: self.deviceSecret(), salt: decoy.salt, iterations: decoy.iterations)
+            defer { kek.resetBytes(in: 0 ..< kek.count) }
+            guard (try? PasscodeCrypto.open(decoy.wrappedKey, key: kek, context: "decoy.v1:\(record.id):\(decoy.id)")) == nil else { throw PasscodeError.invalidCode }
+        }
         var key: Data
         if record.kind != nil {
             guard let access else { throw PasscodeError.authenticationRequired }
@@ -626,6 +887,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         try self.requirePasscodeManagement(session)
         try self.serialized {
             var record = try self.validatedRecord(session)
+            guard (record.decoys ?? []).isEmpty else { throw PasscodeError.authenticationRequired }
             record.unprotectedKey = try session.withKey { $0 }
             record.kind = nil
             record.salt = nil
@@ -711,6 +973,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
     }
 
     public func authenticateBiometrics(context: LAContext, scope: PasscodeSession.Scope, lifetime: PasscodeSession.Lifetime = .standard) throws -> PasscodeSession {
+        guard lifetime != .settingsScreen else { throw PasscodeError.authenticationRequired }
         guard case let .resource(namespace) = scope, !namespace.isEmpty else { throw PasscodeError.authenticationRequired }
         let record = try self.serialized { () throws -> Record in
             guard let record = try self.load(), record.protectionEnabled, record.biometricAccount != nil else { throw PasscodeError.biometricsUnavailable }

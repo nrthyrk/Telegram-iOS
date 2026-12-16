@@ -1361,7 +1361,7 @@ public extension TelegramEngine {
         
         public func mostRecentSecretChat(id: EnginePeer.Id) -> Signal<EnginePeer.Id?, NoError> {
             return self.account.postbox.transaction { transaction -> EnginePeer.Id? in
-                let filteredPeerIds = Array(transaction.getAssociatedPeerIds(id)).filter { $0.namespace == Namespaces.Peer.SecretChat }
+                let filteredPeerIds = Array(transaction.getAssociatedPeerIds(id)).filter { $0.namespace == Namespaces.Peer.SecretChat && SecretChatPasscodeSessionContext.canAccess(accountPeerId: self.account.peerId, peerId: $0) }
                 var activeIndices: [ChatListIndex] = []
                 for associatedId in filteredPeerIds {
                     if let state = (transaction.getPeer(associatedId) as? TelegramSecretChat)?.embeddedState {

@@ -526,6 +526,7 @@ private struct NotificationContent: CustomStringConvertible {
     var senderImage: INImage?
     
     var isLockedMessage: String?
+    var secretChatIdentity: (account: PeerId, peer: PeerId)?
     
     init(isLockedMessage: String?) {
         self.isLockedMessage = isLockedMessage
@@ -606,6 +607,10 @@ private struct NotificationContent: CustomStringConvertible {
     }
 
     func generate() -> UNNotificationContent {
+        if let identity = self.secretChatIdentity,
+           !SecretChatPasscodeSessionContext.canAccess(accountPeerId: identity.account, peerId: identity.peer) {
+            return UNMutableNotificationContent()
+        }
         var content = UNMutableNotificationContent()
         
         //Logger.shared.log("NotificationService", "Generating final content: \(self.description)")
@@ -1019,7 +1024,11 @@ private final class NotificationServiceHandler {
                         return
                     }
 
-                    Logger.shared.log("NotificationService \(episode)", "Decrypted payload: \(payloadJson)")
+                    if (try? SecretChatPasscodeSessionContext.snapshot())?.sessions.isEmpty == true {
+                        Logger.shared.log("NotificationService \(episode)", "Decrypted payload: \(payloadJson)")
+                    } else {
+                        Logger.shared.log("NotificationService \(episode)", "Decrypted notification payload (private passcode sessions)")
+                    }
 
                     var peerId: PeerId?
                     var messageId: MessageId.Id?
@@ -1210,6 +1219,9 @@ private final class NotificationServiceHandler {
                     } else {
                         if let aps = payloadJson["aps"] as? [String: Any], var peerId = peerId {
                             var content: NotificationContent = NotificationContent(isLockedMessage: isLockedMessage)
+                            if peerId.namespace == Namespaces.Peer.SecretChat {
+                                content.secretChatIdentity = (accountPeerId, peerId)
+                            }
                             content.recipientAccountName = recipientAccountName
                             if let alert = aps["alert"] as? [String: Any] {
                                 if let topicTitleValue = payloadJson["topic_title"] as? String {
@@ -2723,7 +2735,7 @@ final class NotificationService: UNNotificationServiceExtension {
                         if let content = content.with({ $0 }) {
                             contentHandler(content.generate())
                         } else if let initialContent = strongSelf.initialContent {
-                            contentHandler(initialContent)
+                            contentHandler((try? SecretChatPasscodeSessionContext.snapshot())?.sessions.isEmpty == true ? initialContent : UNMutableNotificationContent())
                         }
                     } else {
                         Logger.shared.log("NotificationService \(episode)", "Attempted to repeatedly complete handling notification")
@@ -2750,7 +2762,7 @@ final class NotificationService: UNNotificationServiceExtension {
             if let content = self.content.with({ $0 }) {
                 contentHandler(content.generate())
             } else if let initialContent = self.initialContent {
-                contentHandler(initialContent)
+                contentHandler((try? SecretChatPasscodeSessionContext.snapshot())?.sessions.isEmpty == true ? initialContent : UNMutableNotificationContent())
             }
         }
     }

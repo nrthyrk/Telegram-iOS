@@ -14,6 +14,7 @@ private enum PasscodeAuthenticationPresentation {
 public func settingsPasscodeSessionController(
     context: AccountContext,
     preferredModalWidth: CGFloat? = nil,
+    allowDecoyPasscodes: Bool = false,
     completion: @escaping (Result<PasscodeSession, PasscodeError>) -> Void
 ) -> ViewController? {
     weak var source: PasscodeSetupController?
@@ -27,7 +28,7 @@ public func settingsPasscodeSessionController(
         finished = true
         completion(result)
     }
-    let controller = settingsPasscodeAuthenticationController(context: context, scope: .settings, preferredModalWidth: preferredModalWidth, completion: { result in
+    let controller = settingsPasscodeAuthenticationController(context: context, scope: .settings, preferredModalWidth: preferredModalWidth, allowDecoyPasscodes: allowDecoyPasscodes, completion: { result in
         guard case let .success(session) = result else {
             if case let .failure(error) = result { finish(.failure(error)) }
             return
@@ -78,6 +79,7 @@ public func settingsPasscodeAuthenticationController(
     context: AccountContext,
     scope: PasscodeSession.Scope = .settings,
     preferredModalWidth: CGFloat? = nil,
+    allowDecoyPasscodes: Bool = false,
     completion: @escaping (Result<PasscodeSession, PasscodeError>) -> Void
 ) -> ViewController? {
     precondition(Thread.isMainThread)
@@ -96,7 +98,7 @@ public func settingsPasscodeAuthenticationController(
         completion(.failure(error as? PasscodeError ?? .unavailable))
         return nil
     }
-    let controller = PasscodeSetupController(context: context, mode: .entry(accessChallengeData(reference: reference)), authenticationScope: scope, preferredModalWidth: preferredModalWidth)
+    let controller = PasscodeSetupController(context: context, mode: .entry(accessChallengeData(reference: reference)), authenticationScope: scope, allowDecoyPasscodes: allowDecoyPasscodes, preferredModalWidth: preferredModalWidth)
     var finished = false
     controller.authenticationCompleted = { result in
         guard !finished else {

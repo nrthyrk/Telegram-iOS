@@ -159,6 +159,9 @@ public final class NotificationViewControllerImpl {
             return
         }
         
+        // Private secret-chat media is opened only inside the authenticated app,
+        // never from a cached notification-extension attachment.
+        guard EnginePeer.Id(peerIdValue).namespace != Namespaces.Peer.SecretChat else { return }
         guard let messageIdNamespace = notification.request.content.userInfo["messageId.namespace"] as? Int32 else {
             return
         }
