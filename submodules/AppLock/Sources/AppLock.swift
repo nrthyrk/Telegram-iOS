@@ -136,12 +136,15 @@ public final class AppLockContextImpl: AppLockContext {
     private var lastActiveValue: Bool = false
     private var biometricAuthenticationState = AppLockBiometricAuthenticationState()
     private var suppressAutomaticBiometrics = false
-    private var didCheckDecoyStartupLock = false
+    private var didCheckStartupPrivacyLock = false
     private var lastSecretSessionId: String?
+    private var deviceLockState = AppLockDeviceLockState()
+    private var shouldLockOnScreenLock = false
     
-    public init(rootPath: String, window: Window1?, rootController: UIViewController?, applicationBindings: TelegramApplicationBindings, accountManager: AccountManager<TelegramAccountManagerTypes>, presentationDataSignal: Signal<PresentationData, NoError>, lockIconInitialFrame: @escaping () -> CGRect?) {
+    public init(rootPath: String, window: Window1?, rootController: UIViewController?, applicationBindings: TelegramApplicationBindings, accountManager: AccountManager<TelegramAccountManagerTypes>, presentationDataSignal: Signal<PresentationData, NoError>, isDeviceLocked: Bool = false, lockIconInitialFrame: @escaping () -> CGRect?) {
         assert(Queue.mainQueue().isCurrent())
         
+        self.deviceLockState = AppLockDeviceLockState(isDeviceLocked: isDeviceLocked)
         self.applicationBindings = applicationBindings
         self.accountManager = accountManager
         self.presentationDataSignal = presentationDataSignal
@@ -176,6 +179,13 @@ public final class AppLockContextImpl: AppLockContext {
             
             let passcodeSettings: PresentationPasscodeSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationPasscodeSettings]?.get(PresentationPasscodeSettings.self) ?? .defaultSettings
 
+            strongSelf.shouldLockOnScreenLock = passcodeSettings.lockOnScreenLock && accessChallengeData.data.isLockable
+            strongSelf.deviceLockState.reconcile(enabled: passcodeSettings.lockOnScreenLock, hasPasscode: accessChallengeData.data.isLockable)
+            if strongSelf.deviceLockState.requiresAuthentication, !state.isManuallyLocked {
+                state.isManuallyLocked = true
+                strongSelf.persistPrivacyLock(state)
+            }
+
             if strongSelf.applicationBindings.isMainApp, let sessions = try? SecretChatPasscodeSessionContext.snapshot() {
                 if let previous = strongSelf.lastSecretSessionId, previous != sessions.activeSessionId,
                    accessChallengeData.data.isLockable, !state.isManuallyLocked {
@@ -191,9 +201,10 @@ public final class AppLockContextImpl: AppLockContext {
                 state.isManuallyLocked = true
                 strongSelf.persistPrivacyLock(state)
             }
-            if !strongSelf.didCheckDecoyStartupLock && accessChallengeData.data.isLockable {
-                strongSelf.didCheckDecoyStartupLock = true
-                if accessChallengeData.data.isLockable, let sessions = try? SecretChatPasscodeSessionContext.snapshot(), !sessions.sessions.isEmpty {
+            if !strongSelf.didCheckStartupPrivacyLock && accessChallengeData.data.isLockable {
+                strongSelf.didCheckStartupPrivacyLock = true
+                if passcodeSettings.lockOnScreenLock || ((try? SecretChatPasscodeSessionContext.snapshot())?.sessions.isEmpty == false) {
+                    if passcodeSettings.lockOnScreenLock { strongSelf.deviceLockState.requireAuthentication() }
                     state.isManuallyLocked = true
                     strongSelf.persistPrivacyLock(state)
                 }
@@ -241,12 +252,12 @@ public final class AppLockContextImpl: AppLockContext {
                 strongSelf.autolockTimeout.set(nil)
                 strongSelf.autolockReportTimeout.set(nil)
             } else {
-                if (passcodeSettings.autolockTimeout != nil || passcodeSettings.lockOnBackground), !isApplicationActive, !strongSelf.biometricAuthenticationState.suppressCoveringView {
+                if (passcodeSettings.autolockTimeout != nil || passcodeSettings.lockOnBackground || passcodeSettings.lockOnScreenLock), !isApplicationActive, !strongSelf.biometricAuthenticationState.suppressCoveringView {
                     shouldDisplayCoveringView = true
                 }
                 
                 if !isApplicationActive {
-                    if passcodeSettings.lockOnBackground && state.isManuallyLocked {
+                    if (passcodeSettings.lockOnBackground || passcodeSettings.lockOnScreenLock) && state.isManuallyLocked {
                         strongSelf.autolockReportTimeout.set(1)
                     } else if let autolockTimeout = passcodeSettings.autolockTimeout {
                         strongSelf.autolockReportTimeout.set(autolockTimeout)
@@ -465,6 +476,19 @@ public final class AppLockContextImpl: AppLockContext {
         }
     }
     
+    /// The app delegate calls this synchronously from UIKit's protected-data
+    /// callbacks. Persist before returning: a locked device may suspend us next.
+    /// Regaining protected data never unlocks Telegram.
+    public func deviceLockStateChanged(isLocked: Bool) {
+        assert(Queue.mainQueue().isCurrent())
+        self.deviceLockState.deviceStateChanged(isLocked: isLocked, enabled: self.shouldLockOnScreenLock)
+        if self.deviceLockState.requiresAuthentication, !self.currentStateValue.isManuallyLocked {
+            var state = self.currentStateValue
+            state.isManuallyLocked = true
+            self.persistPrivacyLock(state)
+        }
+    }
+
     public func lock() {
         PasscodeSession.setApplicationAvailable(false)
         self.updateLockState { state in
@@ -479,6 +503,7 @@ public final class AppLockContextImpl: AppLockContext {
     public func unlock() {
         self.lastSecretSessionId = (try? SecretChatPasscodeSessionContext.snapshot())?.activeSessionId
         self.updateLockState { state in
+            self.deviceLockState.didAuthenticate()
             var state = state
             
             state.unlockAttempts = nil

@@ -1,4 +1,4 @@
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
 
 swift_library(
     name = "AppLock",
@@ -26,4 +26,11 @@ swift_library(
     visibility = [
         "//visibility:public",
     ],
+)
+
+# Host-only regression tests for lock/unlock event ordering; no app installation.
+swift_test(
+    name = "AppLockDeviceLockStateTests",
+    srcs = ["Sources/State/AppLockDeviceLockState.swift"] + glob(["Tests/**/*.swift"]),
+    copts = ["-warnings-as-errors"],
 )

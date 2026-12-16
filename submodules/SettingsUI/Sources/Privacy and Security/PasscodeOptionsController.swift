@@ -24,15 +24,17 @@ private final class PasscodeOptionsControllerArguments {
     let changePasscodeTimeout: () -> Void
     let manageDecoys: () -> Void
     let changeLockOnBackground: (Bool) -> Void
+    let changeLockOnScreenLock: (Bool) -> Void
     let changeTouchId: (Bool) -> Void
     let changeWalletProtection: (Bool, Bool) -> Void
     
-    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeLockOnBackground: @escaping (Bool) -> Void, manageDecoys: @escaping () -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void) {
+    init(turnPasscodeOff: @escaping () -> Void, changePasscode: @escaping () -> Void, changePasscodeTimeout: @escaping () -> Void, changeTouchId: @escaping (Bool) -> Void, changeLockOnBackground: @escaping (Bool) -> Void, changeLockOnScreenLock: @escaping (Bool) -> Void, manageDecoys: @escaping () -> Void, changeWalletProtection: @escaping (Bool, Bool) -> Void) {
         self.turnPasscodeOff = turnPasscodeOff
         self.changePasscode = changePasscode
         self.changePasscodeTimeout = changePasscodeTimeout
         self.manageDecoys = manageDecoys
         self.changeLockOnBackground = changeLockOnBackground
+        self.changeLockOnScreenLock = changeLockOnScreenLock
         self.changeTouchId = changeTouchId
         self.changeWalletProtection = changeWalletProtection
     }
@@ -72,13 +74,15 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
     case autoLock(PresentationTheme, String, String)
     case touchId(PresentationTheme, String, Bool)
     case lockOnBackground(PresentationTheme, String, Bool)
+    case lockOnScreenLock(PresentationTheme, String, Bool)
+    case screenLockInfo(PresentationTheme, String)
     case decoys(PresentationTheme, String)
     
     var section: ItemListSectionId {
         switch self {
             case .togglePasscode, .changePasscode, .settingInfo:
                 return PasscodeOptionsSection.setting.rawValue
-            case .telegramHeader, .autoLock, .touchId, .lockOnBackground, .decoys:
+            case .telegramHeader, .autoLock, .touchId, .lockOnBackground, .lockOnScreenLock, .screenLockInfo, .decoys:
                 return PasscodeOptionsSection.options.rawValue
             case .walletHeader, .walletPasscode, .walletBiometrics, .walletInfo:
                 return PasscodeOptionsSection.wallet.rawValue
@@ -97,11 +101,13 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
             case .autoLock: return 4
             case .touchId: return 5
             case .lockOnBackground: return 6
-            case .decoys: return 7
-            case .walletHeader: return 8
-            case .walletPasscode: return 9
-            case .walletBiometrics: return 10
-            case .walletInfo: return 11
+            case .lockOnScreenLock: return 7
+            case .decoys: return 8
+            case .screenLockInfo: return 9
+            case .walletHeader: return 10
+            case .walletPasscode: return 11
+            case .walletBiometrics: return 12
+            case .walletInfo: return 13
         }
     }
     
@@ -149,6 +155,12 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 }
             case let .decoys(theme, text):
                 if case let .decoys(otherTheme, otherText) = rhs { return theme === otherTheme && text == otherText }
+                return false
+            case let .lockOnScreenLock(theme, text, value):
+                if case let .lockOnScreenLock(otherTheme, otherText, otherValue) = rhs { return theme === otherTheme && text == otherText && value == otherValue }
+                return false
+            case let .screenLockInfo(theme, text):
+                if case let .screenLockInfo(otherTheme, otherText) = rhs { return theme === otherTheme && text == otherText }
                 return false
             case let .lockOnBackground(theme, text, value):
                 if case let .lockOnBackground(otherTheme, otherText, otherValue) = rhs { return theme === otherTheme && text == otherText && value == otherValue }
@@ -198,6 +210,10 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
                 }, tag: PasscodeOptionsEntryTag.autolock)
             case let .decoys(_, title):
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: arguments.manageDecoys)
+            case let .lockOnScreenLock(_, title, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: arguments.changeLockOnScreenLock)
+            case let .screenLockInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .lockOnBackground(_, title, value):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.changeLockOnBackground(value)
@@ -309,7 +325,9 @@ private func passcodeOptionsControllerEntries(context: AccountContext, presentat
                 }
             }
             entries.append(.lockOnBackground(presentationData.theme, "Lock When Backgrounded", passcodeOptionsData.presentationSettings.lockOnBackground))
+            entries.append(.lockOnScreenLock(presentationData.theme, "Lock When Screen Locked", passcodeOptionsData.presentationSettings.lockOnScreenLock))
             entries.append(.decoys(presentationData.theme, "Decoy Passcodes"))
+            entries.append(.screenLockInfo(presentationData.theme, "Screen-lock detection requires an iPhone passcode and may be delayed by iOS. For immediate locking whenever you leave Telegram, enable Lock When Backgrounded."))
             if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
                 entries.append(.walletHeader(presentationData.theme, presentationData.strings.PasscodeSettings_LockWallet.uppercased()))
                 let protectionEnabled = state.protection?.enabled == true
@@ -712,6 +730,13 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
             passcodeOptionsDataPromise?.set(.single(data.withUpdatedPresentationSettings(data.presentationSettings.withUpdatedLockOnBackground(value))))
             let _ = updatePresentationPasscodeSettingsInteractively(accountManager: context.sharedContext.accountManager, {
                 $0.withUpdatedLockOnBackground(value)
+            }).start()
+        })
+    }, changeLockOnScreenLock: { [passcodeOptionsDataPromise] value in
+        let _ = (passcodeOptionsDataPromise.get() |> take(1)).start(next: { [weak passcodeOptionsDataPromise] data in
+            passcodeOptionsDataPromise?.set(.single(data.withUpdatedPresentationSettings(data.presentationSettings.withUpdatedLockOnScreenLock(value))))
+            let _ = updatePresentationPasscodeSettingsInteractively(accountManager: context.sharedContext.accountManager, {
+                $0.withUpdatedLockOnScreenLock(value)
             }).start()
         })
     }, manageDecoys: {

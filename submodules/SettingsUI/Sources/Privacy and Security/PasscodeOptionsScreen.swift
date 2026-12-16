@@ -525,6 +525,16 @@ private final class PasscodeOptionsScreenModel {
         }).start()
     }
 
+    func changeLockOnScreenLock(_ value: Bool) {
+        guard !self.isClosed, var data = self.state.data else { return }
+        data.presentationSettings = data.presentationSettings.withUpdatedLockOnScreenLock(value)
+        self.state.data = data
+        self.updateState()
+        let _ = updatePresentationPasscodeSettingsInteractively(accountManager: self.context.sharedContext.accountManager, {
+            $0.withUpdatedLockOnScreenLock(value)
+        }).start()
+    }
+
     func changeLockOnBackground(_ value: Bool) {
         guard !self.isClosed, var data = self.state.data else { return }
         data.presentationSettings = data.presentationSettings.withUpdatedLockOnBackground(value)
@@ -895,6 +905,22 @@ private final class PasscodeOptionsScreenComponent: Component {
                         })),
                         action: nil
                     ))))
+                    telegramItems.append(AnyComponentWithIdentity(id: "lockOnScreenLock", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        title: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: "Lock When Screen Locked",
+                                font: actionFont,
+                                textColor: theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 0
+                        )),
+                        accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: data.presentationSettings.lockOnScreenLock, action: { [weak self] value in
+                            self?.component?.model.changeLockOnScreenLock(value)
+                        })),
+                        action: nil
+                    ))))
                     telegramItems.append(AnyComponentWithIdentity(id: "decoys", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
                         style: .glass,
@@ -905,7 +931,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                             model.controller?.push(decoyPasscodeSettingsController(context: model.context, session: model.sessionState.session))
                         }
                     ))))
-                    updateSection(self.telegramSection, header: strings.PasscodeSettings_LockTelegram.uppercased(), footer: nil, items: telegramItems)
+                    updateSection(self.telegramSection, header: strings.PasscodeSettings_LockTelegram.uppercased(), footer: "Screen-lock detection requires an iPhone passcode and may be delayed by iOS. For immediate locking whenever you leave Telegram, enable Lock When Backgrounded.", items: telegramItems)
 
                     if WalletConfiguration.with(appConfiguration: component.model.context.currentAppConfiguration.with { $0 }).isAvailable {
                         let protectionEnabled = screenState.protection?.enabled == true
