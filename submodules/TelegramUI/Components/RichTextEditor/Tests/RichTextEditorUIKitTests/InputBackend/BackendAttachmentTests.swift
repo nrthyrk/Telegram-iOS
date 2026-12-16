@@ -242,6 +242,8 @@ private final class FakeLifecycleClient: RichTextInputLifecycleClient {
     /// Fires from inside `backendDidPublishState` — lets a test drive a reentrant `detach()` call
     /// from within an in-flight publish, exactly like a real facade callback could.
     var onDidPublishState: (() -> Void)?
+    func consumeSoftwareReturn() -> Bool { false }
+
     func backendDidAttach() {
         LegacyRichTextInputBackend.pendingRoutingCalls.append("backendDidAttach")
     }

@@ -160,7 +160,8 @@
     UIKeyCommand *cmdReturn = [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierCommand action:@selector(handleReturn:)];
     return @[
         plainReturn,
-        cmdReturn
+        cmdReturn,
+        [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierShift action:@selector(handleReturn:)]
     ];
 }
 
@@ -170,8 +171,17 @@
         modifierFlags = sender.modifierFlags;
     }
     
-    if (_shouldReturn) {
-        _shouldReturn(modifierFlags);
+    if (self.markedTextRange != nil) {
+        [self unmarkText];
+        return;
+    }
+    _handlingHardwareReturn = YES;
+    @try {
+        if (_shouldReturn == nil || _shouldReturn(modifierFlags)) {
+            [super insertText:@"\n"];
+        }
+    } @finally {
+        _handlingHardwareReturn = NO;
     }
 }
 

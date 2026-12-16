@@ -16,6 +16,9 @@ import UIKit
 @available(iOS 13.0, *)
 protocol RichTextInputLifecycleClient: AnyObject {
     var editPolicy: RichTextInputEditPolicy { get }
+    /// Called before a keyboard Return starts any document mutation. A host may
+    /// consume it as Send; false preserves the backend's normal insertion path.
+    func consumeSoftwareReturn() -> Bool
 
     func backendDidAttach()
     func backendWillDetach()

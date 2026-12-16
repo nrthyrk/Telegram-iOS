@@ -13,6 +13,7 @@
 @end
 
 @interface ChatInputTextViewImpl : UITextView
+@property (nonatomic, readonly) BOOL handlingHardwareReturn;
 
 @property (nonatomic, copy) bool (^ _Nullable shouldCopy)();
 @property (nonatomic, copy) bool (^ _Nullable shouldPaste)();

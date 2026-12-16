@@ -39,6 +39,8 @@ final class FakeInputLifecycleClient: RichTextInputLifecycleClient {
     private(set) var lastLayoutRequestRange: NSRange? = nil
     private(set) var lastLayoutRequestReason: RichTextInputLayoutRequestReason? = nil
 
+    func consumeSoftwareReturn() -> Bool { false }
+
     func backendDidAttach() {
         didAttachCallCount += 1
         log.record(.lifecycleDidAttach)

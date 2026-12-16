@@ -354,6 +354,16 @@ extension RichTextEngineEditorView {
     }
 
     /// Consulted when a hardware Return arrives; returning true means the host handled it.
+    public var returnKeyType: UIReturnKeyType {
+        get { engine.returnKeyType }
+        set { engine.returnKeyType = newValue }
+    }
+
+    public var onSoftwareReturn: (() -> Bool)? {
+        get { engine.tgid_softwareReturn }
+        set { engine.tgid_softwareReturn = newValue }
+    }
+
     public var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)? {
         get { composerHostState.onHardwareReturn }
         set { composerHostState.onHardwareReturn = newValue }

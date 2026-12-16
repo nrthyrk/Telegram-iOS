@@ -1029,19 +1029,25 @@ static BOOL TGIDDirectionIsBackward(UITextDirection direction) {
 /// A pasteboard with a text representation is the engine's; one without is offered to the host
 /// first (media the chat sends rather than inserts), and falls through when the host declines.
 - (void)paste:(id)sender {
-    // Richest first: a pasteboard carrying the host's `Document` fragment is the host's, whatever
-    // else is on it — `pasteboardItem(for:)` always writes plain text too, so the engine's own
-    // `hasText` test below would otherwise claim every rich copy this editor made.
-    if (self.tgid_richPasteHandler != nil && self.tgid_richPasteHandler()) {
-        return;
+    BOOL (^softwareReturn)(void) = self.tgid_softwareReturn;
+    self.tgid_softwareReturn = nil;
+    @try {
+        // Richest first: a pasteboard carrying the host's `Document` fragment is the host's, whatever
+        // else is on it — `pasteboardItem(for:)` always writes plain text too, so the engine's own
+        // `hasText` test below would otherwise claim every rich copy this editor made.
+        if (self.tgid_richPasteHandler != nil && self.tgid_richPasteHandler()) {
+            return;
+        }
+        UIPasteboard *pasteboard = UIPasteboard.generalPasteboard;
+        BOOL hasText = pasteboard.hasStrings
+            || [pasteboard containsPasteboardTypes:@[@"public.rtf", @"com.apple.flat-rtfd"]];
+        if (!hasText && self.tgid_pasteMediaHandler != nil && self.tgid_pasteMediaHandler()) {
+            return;
+        }
+        [super paste:sender];
+    } @finally {
+        self.tgid_softwareReturn = softwareReturn;
     }
-    UIPasteboard *pasteboard = UIPasteboard.generalPasteboard;
-    BOOL hasText = pasteboard.hasStrings
-        || [pasteboard containsPasteboardTypes:@[@"public.rtf", @"com.apple.flat-rtfd"]];
-    if (!hasText && self.tgid_pasteMediaHandler != nil && self.tgid_pasteMediaHandler()) {
-        return;
-    }
-    [super paste:sender];
 }
 
 /// What the ENGINE's own paste inserts — text another app wrote to the pasteboard — reduced to what
@@ -1207,6 +1213,9 @@ static BOOL TGIDDirectionIsBackward(UITextDirection direction) {
 }
 
 - (void)insertText:(NSString *)text {
+    if ([text isEqualToString:@"\n"] && self.returnKeyType == UIReturnKeySend && self.markedTextRange == nil && !self.tgid_handlingHardwareReturn && self.tgid_softwareReturn != nil && !self.tgid_softwareReturn()) {
+        return;
+    }
     NSString *forwarded = [self tgid_textThroughGate:text replacing:[self id_NSRangeForTextRange:self.selectedTextRange]];
     if (forwarded == nil) {
         return;

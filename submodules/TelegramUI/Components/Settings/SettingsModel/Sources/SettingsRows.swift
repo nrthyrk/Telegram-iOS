@@ -118,6 +118,7 @@ public enum SettingsRow: Equatable {
     case chatFolders
     case notifications(warning: Bool)
     case privacy
+    case chat
     case dataAndStorage
     case appearance
     case powerSaving(isOn: Bool)
@@ -211,7 +212,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     shortcuts.append(.chatFolders)
     rows[.shortcuts] = shortcuts
 
-    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
+    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .chat, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
 
     var payment: [SettingsRow] = []
     let showsPremium = !f.premiumDisabled || f.contextIsPremium

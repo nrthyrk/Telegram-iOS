@@ -132,6 +132,7 @@ extension RichTextEngineEditorView {
         return [
             UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleHardwareReturn(_:))),
             UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleHardwareReturn(_:))),
+            UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(handleHardwareReturn(_:))),
         ]
     }
 
@@ -145,6 +146,8 @@ extension RichTextEngineEditorView {
             finalizeComposerMarkedText()
             return
         }
+        engine.tgid_handlingHardwareReturn = true
+        defer { engine.tgid_handlingHardwareReturn = false }
         if onHardwareReturn?(sender.modifierFlags) ?? true {
             engine.insertText("\n")
         }

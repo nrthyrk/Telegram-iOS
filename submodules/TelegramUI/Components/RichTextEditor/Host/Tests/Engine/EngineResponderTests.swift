@@ -7,6 +7,28 @@ final class EngineResponderTests: XCTestCase {
     private var window: UIWindow!
     private var editor: RichTextEngineEditorView!
 
+    func testSoftwareSendDoesNotMutateTheDocument() {
+        editor.insertText("hello")
+        let before = editor.document
+        editor.returnKeyType = .send
+        var sends = 0
+        editor.onSoftwareReturn = { sends += 1; return false }
+        editor.engine.insertText("\n")
+        XCTAssertEqual(sends, 1)
+        XCTAssertEqual(editor.document, before)
+    }
+
+    func testPastingSingleNewlineDoesNotSend() {
+        let items = UIPasteboard.general.items
+        defer { UIPasteboard.general.items = items }
+        editor.returnKeyType = .send
+        var sends = 0
+        editor.onSoftwareReturn = { sends += 1; return false }
+        UIPasteboard.general.string = "\n"
+        editor.pasteFromPasteboard()
+        XCTAssertEqual(sends, 0)
+    }
+
     override func setUp() {
         super.setUp()
         editor = RichTextEngineEditorView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))

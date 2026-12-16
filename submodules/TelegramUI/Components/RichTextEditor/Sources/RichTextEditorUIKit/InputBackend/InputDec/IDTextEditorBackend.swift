@@ -1922,6 +1922,7 @@ final class IDTextEditorBackend: RichTextInputBackend {
                 buildInsertTextMutation(host: host, text: text), reason: .notEditable)
             return
         }
+        if text == "\n", host.lifecycleClient.consumeSoftwareReturn() { return }
         guard ensureCanonicalSelectionIsCurrent(host: host) else {
             host.lifecycleClient.backendDidRejectMutation(
                 buildInsertTextMutation(host: host, text: text), reason: .revisionMismatch)

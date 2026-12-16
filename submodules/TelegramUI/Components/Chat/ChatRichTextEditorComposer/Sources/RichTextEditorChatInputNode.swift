@@ -1074,6 +1074,14 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         set { self.editorView.initialInputPrimaryLanguage = newValue }
     }
     public func resetInitialPrimaryLanguage() { self.editorView.resetInputPrimaryLanguage() }
+    public var returnKeyType: UIReturnKeyType {
+        get { self.editorView.returnKeyType }
+        set { self.editorView.returnKeyType = newValue }
+    }
+    public var onSoftwareReturn: (() -> Bool)? {
+        get { self.editorView.onSoftwareReturn }
+        set { self.editorView.onSoftwareReturn = newValue }
+    }
     public var keyboardAppearance: UIKeyboardAppearance = .default
     public var autocorrectionType: UITextAutocorrectionType = .default
     /// The theme accent the panel passes (`theme.list.itemAccentColor`), applied the way the legacy node

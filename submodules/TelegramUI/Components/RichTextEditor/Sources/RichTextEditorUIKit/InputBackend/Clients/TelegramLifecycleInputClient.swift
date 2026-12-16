@@ -19,6 +19,12 @@ final class TelegramLifecycleInputClient: RichTextInputLifecycleClient {
     /// Read-through, never cached: the spec requires the policy to be read at operation time.
     var editPolicy: RichTextInputEditPolicy { canvas.editPolicy }
 
+    func consumeSoftwareReturn() -> Bool {
+        guard canvas.returnKeyType == .send, canvas.markedTextRange == nil,
+              !canvas.handlingHardwareReturn else { return false }
+        return canvas.onSoftwareReturn?() == false
+    }
+
     func backendDidAttach() {}
     func backendWillDetach() {}
 

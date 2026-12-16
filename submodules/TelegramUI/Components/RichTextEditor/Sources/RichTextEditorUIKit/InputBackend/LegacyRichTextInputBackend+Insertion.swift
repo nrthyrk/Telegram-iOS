@@ -127,6 +127,8 @@ extension LegacyRichTextInputBackend {
     /// calling the witness deliberately, following `cut(_:)`→`replace(_:withText:)`'s Task-27a
     /// precedent; `legacyApplyMutation` is the one caller that must NOT (see its ⚠️ note).
     func insertText(_ text: String) {
+        // Consume the host action before entering a document mutation.
+        if text == "\n", lifecycle?.consumeSoftwareReturn() == true { return }
         legacyCanvas?.legacyInsertText(text)
     }
 

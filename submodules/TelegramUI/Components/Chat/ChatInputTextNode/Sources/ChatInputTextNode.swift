@@ -1029,6 +1029,13 @@ public final class ChatInputTextCollapsedQuoteAttachmentImpl: NSTextAttachment, 
 }
 
 public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate, NSLayoutManagerDelegate, NSTextStorageDelegate {
+    public var onSoftwareReturn: (() -> Bool)?
+    private var handlingKeyboardSendPaste = false
+    override public func paste(_ sender: Any?) {
+        self.handlingKeyboardSendPaste = true
+        defer { self.handlingKeyboardSendPaste = false }
+        super.paste(sender)
+    }
     public final class Theme: Equatable {
         public final class Quote: Equatable {
             public enum LineStyle: Equatable {
@@ -1495,6 +1502,9 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
             return true
         }
         if self.isPreservingText {
+            return false
+        }
+        if text == "\n", !self.handlingKeyboardSendPaste, !self.handlingHardwareReturn, textView.returnKeyType == .send, textView.markedTextRange == nil, self.onSoftwareReturn?() == false {
             return false
         }
         return customDelegate.chatInputTextNode(shouldChangeTextIn: range, replacementText: text)

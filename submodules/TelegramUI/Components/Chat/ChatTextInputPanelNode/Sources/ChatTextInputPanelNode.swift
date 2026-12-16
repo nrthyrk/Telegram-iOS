@@ -497,6 +497,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return self.mediaActionButtons.micButton
     }
     
+    private let chatSettingsDisposable = MetaDisposable()
+    private var sendFromKeyboard = true
+    private var usesKeyboardSend = false
     private let statusDisposable = MetaDisposable()
     override public var interfaceInteraction: ChatPanelInterfaceInteraction? {
         didSet {
@@ -934,6 +937,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         )
         
         self.context = context
+        self.sendFromKeyboard = context.sharedContext.currentChatSettings.with { $0 }.sendFromKeyboard
+        self.chatSettingsDisposable.set((context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.chatSettings])
+        |> deliverOnMainQueue).start(next: { [weak self] data in
+            guard let self else { return }
+            let settings = data.entries[ApplicationSpecificSharedDataKeys.chatSettings]?.get(ChatSettings.self) ?? .defaultSettings
+            self.sendFromKeyboard = settings.sendFromKeyboard
+            self.requestLayout()
+        }))
         
         /*self.enableBounceAnimations = true
         if let data = context.currentAppConfiguration.with({ $0 }).data, data["ios_killswitch_input_bounce"] != nil {
@@ -1249,6 +1260,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     deinit {
+        self.chatSettingsDisposable.dispose()
         self.statusDisposable.dispose()
         self.agentSettingsDisposable.dispose()
         self.agentModelsDisposable.dispose()
@@ -1480,6 +1492,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         richTextInputNode.onTypingActivity = { [weak self] in self?.updateActivity() }
         richTextInputNode.inputHitTestSlop = UIEdgeInsets(top: -5.0, left: -12.0, bottom: -5.0, right: -5.0)
         richTextInputNode.keyboardAppearance = keyboardAppearance
+        richTextInputNode.returnKeyType = self.usesKeyboardSend ? .send : .default
+        richTextInputNode.onSoftwareReturn = { [weak self] in
+            guard let self, self.usesKeyboardSend else { return true }
+            if !self.sendingTextDisabled, !self.extendedSearchLayout, self.rightSlowModeInset.isZero,
+               !(self.richTextInputNode?.inputContentIsEmpty ?? true) {
+                self.sendButtonPressed()
+            }
+            return false
+        }
         richTextInputNode.inputTintColor = tintColor
         richTextInputNode.setInputScrollIndicatorInsets(UIEdgeInsets(top: 9.0, left: 0.0, bottom: 9.0, right: -12.0))
         self.textInputNodeClippingContainer.addSubnode(richTextInputNode.asNode)
@@ -2971,8 +2992,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.mediaActionButtons.micButton.updateMode(mode: interfaceState.interfaceState.mediaRecordingMode, animated: transition.isAnimated)
         
+        var keyboardSend = self.sendFromKeyboard && self.isFocused && !self.extendedSearchLayout
+            && interfaceState.interfaceState.editMessage == nil && !hasMediaDraft && !hasForward && !isEditingMedia
+            && interfaceState.sendPaidMessageStars == nil && mediaRecordingState == nil && self.rightSlowModeInset.isZero
+        if case .text = interfaceState.inputMode {} else { keyboardSend = false }
+        if case .scheduledMessages = interfaceState.subject { keyboardSend = false }
+        if case .customChatContents = interfaceState.subject { keyboardSend = false }
+        self.usesKeyboardSend = keyboardSend
+        let returnKeyType: UIReturnKeyType = keyboardSend ? .send : .default
+        if self.richTextInputNode?.returnKeyType != returnKeyType { self.richTextInputNode?.returnKeyType = returnKeyType }
+        self.sendActionButtons.isHidden = keyboardSend
+
         // The layout below reserves the send slot and scales the send button in on exactly this condition.
-        let sendButtonIsLaidOut = inputHasText || hasMediaDraft || hasForward || isEditingMedia
+        let sendButtonIsLaidOut = !self.usesKeyboardSend && (inputHasText || hasMediaDraft || hasForward || isEditingMedia)
         self.updateActionButtons(hasText: inputHasText, sendButtonIsLaidOut: sendButtonIsLaidOut, transition: transition)
         
         var mediaActionButtonsSize = CGSize(width: 40.0, height: 40.0)
@@ -3070,7 +3102,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let baseWidth = width - leftInset - leftMenuInset - rightInset - rightSlowModeInset
-        let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: sendActionButtonsSize.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
+        let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.usesKeyboardSend ? 0.0 : sendActionButtonsSize.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
         if displayBotStartButton {
             panelHeight += 27.0
@@ -3527,8 +3559,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // (same condition that scales it in / shifts the accessory buttons below). When the input is
             // empty the send button is hidden (scaled to ~0), so reserving its width over-insets the field;
             // the right inset then only needs to clear the in-field accessory buttons.
-            let sendButtonShown = inputHasText || hasMediaDraft || hasForward || isEditingMedia
-            let actionControlsWidth = chatTextInputActionControlsWidth(isAgentLayout: isAgentLayout, agentTextRightReserve: self.agentTextRightReserve, sendButtonShown: sendButtonShown, sendButtonWidth: sendActionButtonsSize.width)
+            let sendButtonShown = !self.usesKeyboardSend && (inputHasText || hasMediaDraft || hasForward || isEditingMedia)
+            let actionControlsWidth = self.usesKeyboardSend ? 0.0 : chatTextInputActionControlsWidth(isAgentLayout: isAgentLayout, agentTextRightReserve: self.agentTextRightReserve, sendButtonShown: sendButtonShown, sendButtonWidth: sendActionButtonsSize.width)
             textInputViewRealInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: isAgentLayout ? 0.0 : accessoryButtonsWidth, actionControlsWidth: actionControlsWidth)
             if !sendButtonShown && !isAgentLayout {
                 // Empty state: the accessory-button clearance alone still over-insets slightly; trim 10pt more.
@@ -3866,7 +3898,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             nextButtonTopRight.x -= 46.0
         } else if hasSlowmodeButton {
         } else if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
-            nextButtonTopRight.x -= sendActionButtonsSize.width
+            nextButtonTopRight.x -= self.usesKeyboardSend ? 0.0 : sendActionButtonsSize.width
         }
         // Dictation's stop button stands where the field's last accessory button (32 pt wide) puts its glyph.
         let dictationAccessoryFrame = CGRect(x: nextButtonTopRight.x - 33.0, y: nextButtonTopRight.y, width: 34.0, height: minimalInputHeight)
@@ -4170,7 +4202,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let sendActionsScale: CGFloat
-        if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
+        if sendButtonIsLaidOut {
             sendActionsScale = 1.0
         } else {
             sendActionsScale = 0.001
@@ -5664,7 +5696,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
         var shouldSendMessage = false
-        if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
+        if !self.sendingTextDisabled, !self.extendedSearchLayout, self.rightSlowModeInset.isZero,
+           self.usesKeyboardSend || (self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero) {
             if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
                 if modifierFlags.contains(.command) {
                     shouldSendMessage = true

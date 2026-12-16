@@ -55,6 +55,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// widely available than its superclass.
 API_AVAILABLE(ios(18.4))
 @interface TGIDObservingBlockTextView : IDBlockTextView
+/// Host-only software Return action, before any document mutation. false consumes it.
+@property(nonatomic, copy, nullable) BOOL (^tgid_softwareReturn)(void);
+@property(nonatomic) BOOL tgid_handlingHardwareReturn;
 @property(nonatomic, weak, nullable) id<TGIDEngineObservationSink> observationSink;
 /// The composer host's custom keyboard-replacement view (R5's composer-host surface,
 /// `RichTextEngineEditorView+Responder.swift`'s `customInputView`). Plain telegram-authored

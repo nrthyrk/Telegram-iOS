@@ -223,6 +223,14 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     /// a newline (the default when unset); `false` when the host consumed the Return (e.g. sent the message).
     /// The software keyboard's Return is unaffected (it always inserts a newline).
     public var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)? { didSet { canvas.onHardwareReturn = onHardwareReturn } }
+    public var onSoftwareReturn: (() -> Bool)? {
+        get { canvas.onSoftwareReturn }
+        set { canvas.onSoftwareReturn = newValue }
+    }
+    public var returnKeyType: UIReturnKeyType {
+        get { canvas.returnKeyType }
+        set { canvas.returnKeyType = newValue }
+    }
 
     /// Configure each selection-handle ("knob") view. The closure is invoked once per handle view (start and
     /// end), passing it as a bare `UIView`. Use it to set host-framework properties the editor package can't

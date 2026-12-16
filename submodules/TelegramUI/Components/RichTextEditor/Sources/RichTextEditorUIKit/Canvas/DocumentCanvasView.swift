@@ -225,8 +225,18 @@ class DocumentCanvasView: UIView {
     /// `shouldReturn`. Return `true` to have the editor insert a newline (the default when unset — standalone
     /// editors like the article composer and Demo just add a line); `false` means the host consumed the Return
     /// (e.g. sent the message) and the editor does nothing. The SOFTWARE keyboard's Return never triggers a
-    /// keyCommand, so it always inserts a newline (there's a separate send button) — matching the legacy input.
+    /// keyCommand, so it inserts a newline by default; a chat host may instead handle the software Send key.
     final var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)?
+    final var onSoftwareReturn: (() -> Bool)?
+    final var handlingHardwareReturn = false
+    var returnKeyType: UIReturnKeyType = .default {
+        didSet {
+            if oldValue != returnKeyType {
+                reloadInputViews()
+                inputBackend.textInputTraitsDidChange()
+            }
+        }
+    }
 
     /// Interior content margins — interactable padding around the document, ADDED to the built-in
     /// `pageMargin`. Unlike the host's scroll insets (covered by chrome/keyboard, content scrolls under),
@@ -1429,7 +1439,7 @@ class DocumentCanvasView: UIView {
          UIKeyCommand(input: "I", modifierFlags: .command, action: #selector(keyToggleItalic)),
          UIKeyCommand(input: "U", modifierFlags: .command, action: #selector(keyToggleUnderline)),
          UIKeyCommand(input: "X", modifierFlags: [.command, .shift], action: #selector(keyToggleStrikethrough)),
-         UIKeyCommand(input: "M", modifierFlags: [.command, .shift], action: #selector(keyToggleMonospace))]
+         UIKeyCommand(input: "M", modifierFlags: [.command, .shift], action: #selector(keyToggleMonospace))] + (returnKeyType == .send ? [UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(handleReturnKey(_:)))] : [])
     }
     @objc private final func handleTabKey() {
         // Inside a table cell → cell nav; otherwise a quote-aware Tab (body → author end, author → out).
@@ -1441,6 +1451,9 @@ class DocumentCanvasView: UIView {
     /// Ask the host first (send-on-Enter etc.). true (or no host) → insert a newline like a normal Return;
     /// false → the host consumed it (sent the message), so the editor does nothing.
     final func performHardwareReturn(_ modifierFlags: UIKeyModifierFlags) {
+        if markedRange != nil { unmarkText(); return }
+        handlingHardwareReturn = true
+        defer { handlingHardwareReturn = false }
         if onHardwareReturn?(modifierFlags) ?? true { insertText("\n") }
     }
     @objc private final func keyToggleBold() { toggleBold() }

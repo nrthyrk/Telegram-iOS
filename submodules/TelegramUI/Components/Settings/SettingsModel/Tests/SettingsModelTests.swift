@@ -78,7 +78,7 @@ final class SettingsModelTests: XCTestCase {
         var f = self.facts()
         f.notificationsWarning = true
         f.powerSavingOn = true
-        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
+        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .chat, .appearance, .powerSaving(isOn: true), .language])
     }
 
     func testPaymentRowsFollowPremiumDisabledAndBalances() {

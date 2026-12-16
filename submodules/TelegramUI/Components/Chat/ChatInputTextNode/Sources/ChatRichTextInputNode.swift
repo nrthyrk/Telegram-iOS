@@ -202,6 +202,9 @@ public protocol ChatRichTextInputNode: AnyObject {
 
     /// The keyboard appearance (light/dark) for the editor.
     var keyboardAppearance: UIKeyboardAppearance { get set }
+    var returnKeyType: UIReturnKeyType { get set }
+    /// true inserts a newline; false means the host consumed the keyboard Send key.
+    var onSoftwareReturn: (() -> Bool)? { get set }
 
     /// Whether predictive text / autocorrection is enabled.
     var autocorrectionType: UITextAutocorrectionType { get set }
@@ -871,6 +874,16 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
     var keyboardAppearance: UIKeyboardAppearance {
         get { return self.textInputNodeImpl.keyboardAppearance }
         set { self.textInputNodeImpl.keyboardAppearance = newValue }
+    }
+
+    var returnKeyType: UIReturnKeyType {
+        get { self.textInputNodeImpl.textView.returnKeyType }
+        set { self.textInputNodeImpl.textView.returnKeyType = newValue; self.textInputNodeImpl.textView.reloadInputViews() }
+    }
+
+    var onSoftwareReturn: (() -> Bool)? {
+        get { self.textInputNodeImpl.textView.onSoftwareReturn }
+        set { self.textInputNodeImpl.textView.onSoftwareReturn = newValue }
     }
 
     var autocorrectionType: UITextAutocorrectionType {
