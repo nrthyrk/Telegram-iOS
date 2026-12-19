@@ -29,6 +29,25 @@ func secretChatInitiateRekeySessionIfNeeded(transaction: Transaction, peerId: Pe
     return state
 }
 
+/// The peer can confirm its switch explicitly (CommitKey) or implicitly, with an authenticated
+/// envelope under the accepted key. Both paths must pick the same outgoing boundary and send
+/// exactly one acknowledgement. The old key still has to decrypt a delayed commit.
+func secretChatCommitAcceptedKey(transaction: Transaction, peerId: PeerId, state: SecretChatState, sessionId: Int64, fingerprint: Int64) -> SecretChatState {
+    guard case let .sequenceBasedLayer(sequence) = state.embeddedState,
+          let session = sequence.rekeyState, session.id == sessionId,
+          case let .accepted(key, expected) = session.data, expected == fingerprint else {
+        return state
+    }
+    let next = transaction.operationLogGetNextEntryLocalIndex(peerId: peerId, tag: OperationLogTags.SecretOutgoing)
+    let boundary = sequence.canonicalOutgoingOperationIndex(next)
+    let keychain = state.keychain.withUpdatedKey(fingerprint: fingerprint) { _ in
+        return SecretChatKey(fingerprint: fingerprint, key: key, validity: .sequenceBasedIndexRange(fromCanonicalIndex: boundary), useCount: 0)
+    }
+    let noop = SecretChatOutgoingOperationContents.noop(layer: sequence.layerNegotiationState.activeLayer, actionGloballyUniqueId: Int64.random(in: Int64.min ... Int64.max))
+    transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SecretChatOutgoingOperation(contents: noop, mutable: true, delivered: false))
+    return state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequence.withUpdatedRekeyState(nil))).withUpdatedKeychain(keychain)
+}
+
 func secretChatAdvanceRekeySessionIfNeeded(encryptionProvider: EncryptionProvider, transaction: Transaction, peerId: PeerId, state: SecretChatState, action: SecretChatRekeyServiceAction) -> SecretChatState {
     switch state.embeddedState {
     case let .sequenceBasedLayer(sequenceState):
@@ -88,24 +107,7 @@ func secretChatAdvanceRekeySessionIfNeeded(encryptionProvider: EncryptionProvide
                 }
             }
         case let .pfsCommitKey(rekeySessionId, keyFingerprint):
-            if let rekeySession = sequenceState.rekeyState, rekeySession.id == rekeySessionId {
-                if case let .accepted(key, localKeyFingerprint) = rekeySession.data, keyFingerprint == localKeyFingerprint {
-                    let keyValidityOperationIndex = transaction.operationLogGetNextEntryLocalIndex(peerId: peerId, tag: OperationLogTags.SecretOutgoing)
-                    let keyValidityOperationCanonicalIndex = sequenceState.canonicalOutgoingOperationIndex(keyValidityOperationIndex)
-                    
-                    let updatedState = state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(nil))).withUpdatedKeychain(state.keychain.withUpdatedKey(fingerprint: keyFingerprint, { _ in
-                        return SecretChatKey(fingerprint: keyFingerprint, key: key, validity: .sequenceBasedIndexRange(fromCanonicalIndex: keyValidityOperationCanonicalIndex), useCount: 0)
-                    }))
-                    
-                    transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SecretChatOutgoingOperation(contents: .noop(layer: sequenceState.layerNegotiationState.activeLayer, actionGloballyUniqueId: Int64.random(in: Int64.min ... Int64.max)), mutable: true, delivered: false))
-                    
-                    return updatedState
-                } else {
-                    assertionFailure()
-                }
-            } else {
-                assertionFailure()
-            }
+            return secretChatCommitAcceptedKey(transaction: transaction, peerId: peerId, state: state, sessionId: rekeySessionId, fingerprint: keyFingerprint)
         case let .pfsRequestKey(rekeySessionId, gA):
             var acceptSession = true
             if let rekeySession = sequenceState.rekeyState {
@@ -117,7 +119,8 @@ func secretChatAdvanceRekeySessionIfNeeded(encryptionProvider: EncryptionProvide
                             acceptSession = false
                         }
                     case .accepting, .accepted:
-                        break
+                        // Once accepted, we must remain able to receive this exchange's commit.
+                        acceptSession = false
                 }
             }
             

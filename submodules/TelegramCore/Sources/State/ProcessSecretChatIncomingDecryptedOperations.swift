@@ -80,6 +80,14 @@ func processSecretChatIncomingDecryptedOperations(encryptionProvider: Encryption
         var addedMessages: [StoreMessage] = []
         
         transaction.operationLogEnumerateEntries(peerId: peerId, tag: OperationLogTags.SecretIncomingDecrypted, { entry in
+            // Resend is handled ahead of the ordered pass to resolve simultaneous gaps.
+            // Do not replay a request from the already processed prefix: the peer may
+            // since have acknowledged those entries and caused us to prune them.
+            if case let .sequenceBasedLayer(sequence) = updatedState.embeddedState,
+               let top = sequence.topProcessedCanonicalIncomingOperationIndex,
+               sequence.canonicalIncomingOperationIndex(entry.tagLocalIndex) <= top {
+                return true
+            }
             if let operation = entry.contents as? SecretChatIncomingDecryptedOperation, let serviceAction = parsedServiceAction(operation), case let .resendOperations(fromSeq, toSeq) = serviceAction {
                 switch updatedState.role {
                     case .creator:
@@ -99,7 +107,8 @@ func processSecretChatIncomingDecryptedOperations(encryptionProvider: Encryption
                             for index in fromOperationIndex ... toOperationIndex {
                                 var notFound = false
                                 transaction.operationLogUpdateEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: index, { entry in
-                                    if let _ = entry {                                                        return PeerOperationLogEntryUpdate(mergedIndex: .newAutomatic, contents: .none)
+                                    if let entry {
+                                        return PeerOperationLogEntryUpdate(mergedIndex: entry.mergedIndex == nil ? .newAutomatic : .none, contents: .none)
                                     } else {
                                         notFound = true
                                         return PeerOperationLogEntryUpdate(mergedIndex: .none, contents: .none)

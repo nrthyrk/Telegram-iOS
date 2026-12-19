@@ -23,6 +23,10 @@ build:linux --action_env=CXX
 build --strategy=Genrule=standalone
 build --spawn_strategy=standalone
 
+# Bound the local disk cache; Bazel removes older entries while idle.
+build --experimental_disk_cache_gc_max_size=16G
+build --experimental_disk_cache_gc_idle_delay=2m
+
 build:macos --strategy=SwiftCompile=worker
 
 common:macos --features=swift.use_global_module_cache

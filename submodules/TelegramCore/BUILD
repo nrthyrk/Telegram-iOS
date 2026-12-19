@@ -72,7 +72,7 @@ swift_library(
 ios_test_runner(
     name = "TelegramCoreTestRunner",
     device_type = "iPhone 17",
-    os_version = "26.5",
+    os_version = "26.4",
 )
 
 # With the truth sessions' outbox steps on (M6b) the suites run about 13 minutes (old path) and over 15 (core path:
@@ -82,6 +82,7 @@ ios_unit_test(
     timeout = "eternal",
     minimum_os_version = "15.0",
     runner = ":TelegramCoreTestRunner",
+    env = {"TRUTH_SEEDS": "1-250"},
     deps = [
         ":TelegramCoreTestsLib",
     ],
@@ -99,7 +100,7 @@ ios_unit_test(
     minimum_os_version = "15.0",
     runner = ":TelegramCoreTestRunner",
     env = {
-        "LEAN_SYNC_CORE": "1",
+        "LEAN_SYNC_CORE": "1", "TRUTH_SEEDS": "1-250",
     },
     deps = [
         ":TelegramCoreTestsLib",

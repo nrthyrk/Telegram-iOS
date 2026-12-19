@@ -16,9 +16,20 @@ func processSecretChatIncomingEncryptedOperations(transaction: Transaction, peer
         var addedDecryptedOperations = false
         transaction.operationLogEnumerateEntries(peerId: peerId, tag: OperationLogTags.SecretIncomingEncrypted, { entry in
             if let operation = entry.contents as? SecretChatIncomingEncryptedOperation {
-                if let key = updatedState.keychain.key(fingerprint: operation.keyFingerprint) {
+                // A lost CommitKey would otherwise leave every subsequent packet in the
+                // encrypted log, invisible even to sequence-gap detection.
+                var key = updatedState.keychain.key(fingerprint: operation.keyFingerprint)
+                var pendingSessionId: Int64?
+                if key == nil, case let .sequenceBasedLayer(sequence) = updatedState.embeddedState,
+                   sequence.layerNegotiationState.activeLayer != .layer46,
+                   let session = sequence.rekeyState, case let .accepted(bytes, fingerprint) = session.data,
+                   fingerprint == operation.keyFingerprint, bytes.length == 256 {
+                    key = SecretChatKey(fingerprint: fingerprint, key: bytes, validity: .indefinite, useCount: 0)
+                    pendingSessionId = session.id
+                }
+                if let key {
                     var decryptedContents = withDecryptedMessageContents(parameters: SecretChatEncryptionParameters(key: key, mode: .v2(role: updatedState.role)), data: operation.contents)
-                    if decryptedContents == nil {
+                    if decryptedContents == nil && pendingSessionId == nil {
                         decryptedContents = withDecryptedMessageContents(parameters: SecretChatEncryptionParameters(key: key, mode: .v1), data: operation.contents)
                     }
                     if let decryptedContents = decryptedContents {
@@ -47,6 +58,9 @@ func processSecretChatIncomingEncryptedOperations(transaction: Transaction, peer
                                     
                                     guard let seqOutValue = buffer.readInt32() else {
                                         throw MessagePreParsingError.malformedData
+                                    }
+                                    if pendingSessionId != nil && seqInValue < 0 {
+                                        throw MessagePreParsingError.protocolViolation
                                     }
                                     
                                     switch updatedState.role {
@@ -101,11 +115,23 @@ func processSecretChatIncomingEncryptedOperations(transaction: Transaction, peer
                                             entryTagLocalIndex = .automatic
                                         }
                                     case let .sequenceBasedLayer(sequenceState):
-                                        if parsedLayer < 46 {
+                                        guard parsedLayer >= 46, let sequenceInfo else {
                                             throw MessagePreParsingError.protocolViolation
                                         }
-                                    
-                                        entryTagLocalIndex = .manual(sequenceState.baseIncomingOperationIndex + sequenceInfo!.operationIndex)
+                                        if let pendingSessionId {
+                                            // A fingerprint alone is not confirmation. Require an authenticated,
+                                            // correctly directed, fresh envelope. Never advance the receive
+                                            // counter here: the ordered pass must still request any missing slot.
+                                            let next = transaction.operationLogGetNextEntryLocalIndex(peerId: peerId, tag: OperationLogTags.SecretOutgoing)
+                                            guard sequenceInfo.operationIndex > (sequenceState.topProcessedCanonicalIncomingOperationIndex ?? -1),
+                                                  sequenceInfo.topReceivedOperationIndex <= sequenceState.canonicalOutgoingOperationIndex(next),
+                                                  parsedLayer >= 73, SecretChatSequenceBasedLayer(rawValue: parsedLayer) != nil else {
+                                                throw MessagePreParsingError.protocolViolation
+                                            }
+                                            updatedState = secretChatCommitAcceptedKey(transaction: transaction, peerId: peerId, state: updatedState, sessionId: pendingSessionId, fingerprint: key.fingerprint)
+                                            transaction.setPeerChatState(peerId, state: updatedState)
+                                        }
+                                        entryTagLocalIndex = .manual(sequenceState.baseIncomingOperationIndex + sequenceInfo.operationIndex)
                                 }
                                 
                                 transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretIncomingDecrypted, tagLocalIndex: entryTagLocalIndex, tagMergedIndex: .none, contents: SecretChatIncomingDecryptedOperation(timestamp: operation.timestamp, layer: parsedLayer, sequenceInfo: sequenceInfo, contents: MemoryBuffer(messageContents), file: operation.mediaFileReference))

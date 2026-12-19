@@ -10,7 +10,7 @@ func addSecretChatOutgoingOperation(transaction: Transaction, peerId: PeerId, op
     switch updatedState.embeddedState {
         case let .sequenceBasedLayer(sequenceState):
             let keyValidityOperationIndex = transaction.operationLogGetNextEntryLocalIndex(peerId: peerId, tag: OperationLogTags.SecretOutgoing)
-            let keyValidityOperationCanonicalIndex = sequenceState.canonicalIncomingOperationIndex(keyValidityOperationIndex)
+            let keyValidityOperationCanonicalIndex = sequenceState.canonicalOutgoingOperationIndex(keyValidityOperationIndex)
             if let key = state.keychain.latestKey(validForSequenceBasedCanonicalIndex: keyValidityOperationCanonicalIndex) {
                 updatedState = updatedState.withUpdatedKeychain(updatedState.keychain.withUpdatedKey(fingerprint: key.fingerprint, { key in
                     return key?.withIncrementedUseCount()
@@ -311,7 +311,7 @@ private func pfsRequestKey(postbox: Postbox, network: Network, peerId: PeerId, l
             if let state = transaction.getPeerChatState(peerId) as? SecretChatState {
                 switch state.embeddedState {
                     case let .sequenceBasedLayer(sequenceState):
-                        if let rekeyState = sequenceState.rekeyState, case .requesting = rekeyState.data {
+                        if let rekeyState = sequenceState.rekeyState, rekeyState.id == rekeySessionId, case .requesting = rekeyState.data {
                             transaction.setPeerChatState(peerId, state: state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(SecretChatRekeySessionState(id: rekeyState.id, data: .requested(a: a, config: config))))))
                         }
                     default:
@@ -365,7 +365,7 @@ private func pfsAcceptKey(postbox: Postbox, network: Network, peerId: PeerId, la
             if let state = transaction.getPeerChatState(peerId) as? SecretChatState {
                 switch state.embeddedState {
                 case let .sequenceBasedLayer(sequenceState):
-                    if let rekeyState = sequenceState.rekeyState, case .accepting = rekeyState.data {
+                    if let rekeyState = sequenceState.rekeyState, rekeyState.id == rekeySessionId, case .accepting = rekeyState.data {
                         transaction.setPeerChatState(peerId, state: state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(SecretChatRekeySessionState(id: rekeyState.id, data: .accepted(key: MemoryBuffer(data: key), keyFingerprint: keyFingerprint))))))
                     }
                 default:
@@ -2166,7 +2166,15 @@ private func sendBoxedDecryptedMessage(postbox: Postbox, network: Network, peer:
             sendMessage = network.request(Api.functions.messages.sendEncrypted(flags: flags, peer: inputPeer, randomId: globallyUniqueId, data: Buffer(data: encryptedPayload)))
         }
     }
-    return sendMessage
+    // Dropping a sequenced operation on a transient error leaves a permanent hole.
+    // Retry the same serialized request (including its random id) before advancing
+    // this chat's queue. A definite rejection still goes to the normal error path.
+    return retryingOnError(sendMessage, retryDelay: { error, failures in
+        guard sequenceInfo != nil, error.errorCode >= 500 || error.errorCode < 0 else {
+            return nil
+        }
+        return min(30.0, pow(2.0, Double(min(failures - 1, 5))))
+    })
     |> map { next -> SendBoxedDecryptedMessageResult in
         return .message(next)
     }

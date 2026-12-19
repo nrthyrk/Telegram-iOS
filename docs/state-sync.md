@@ -1067,8 +1067,18 @@ all in the replay (`grep -rn 'StoreMessage(updating:' Sources` also hits one com
 difference's `new_encrypted_messages` -> one `.AddSecretMessages`. `applyAddSecretMessages` appends each message to the
 `SecretIncomingEncrypted` operation log and records its chat in `peerIdsWithAddedSecretMessages`, decrypting nothing;
 finalize step 12 (`processAddedSecretMessages`) goes through those chats and repeats the encrypted and decrypted passes
-until the chat's keychain stops changing, and step 18 adds the decrypted ids to the incoming ids. The harness never
-decrypts (`UnusedEncryptionProvider` traps). `reset()` installs the acknowledgement: `appliedQtsPromise` (set only by
+until the chat's keychain stops changing, and step 18 adds the decrypted ids to the incoming ids.
+
+During key rotation the first authenticated modern envelope under the accepted key can confirm the switch
+even if the explicit commit is missing. The encrypted pass checks the pending exchange, direction and sequence
+before installing the key. The ordered pass still waits for a missing commit and requests its original slot.
+A late commit does not queue a second acknowledgement. Resend requests are read ahead of a gap, excluding the
+already processed prefix whose outbound entries may have been pruned. The outbound sender retries transient
+failures with the same serialized request before sending the next operation for that chat.
+`SecretChatDeliveryTests` runs these paths with test keys and a temporary Postbox. The harness does not negotiate
+keys (`UnusedEncryptionProvider` traps on that operation).
+
+`reset()` installs the acknowledgement: `appliedQtsPromise` (set only by
 `runDispatchEvents`) combined with `shouldKeepOnlinePresence`, nil and offline skipped, `distinctUntilChanged`, 0
 skipped, then `messages.receivedQueue(maxQts:)`, errors swallowed (`testAppliedQtsIsAcknowledgedWithOneReceivedQueue`).
 
