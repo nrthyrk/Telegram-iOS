@@ -1,3 +1,4 @@
+import WxExpressions
 import Foundation
 import UIKit
 import AsyncDisplayKit
@@ -950,16 +951,29 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
         refreshChatTextInputAttributes(context: context, textView: self.textInputNodeImpl.textView, primaryTextColor: primaryTextColor, accentTextColor: accentTextColor, baseFontSize: baseFontSize, spoilersRevealed: spoilersRevealed, availableEmojis: availableEmojis, emojiViewProvider: emojiViewProvider, makeCollapsedQuoteAttachment: { text, attributes in
             return ChatInputTextCollapsedQuoteAttachmentImpl(text: text, attributes: attributes)
         })
+        self.renderWxExpressions()
     }
 
     func refreshTextInputTypingAttributes(textColor: UIColor, baseFontSize: CGFloat) {
         refreshChatTextInputTypingAttributes(self.textInputNodeImpl.textView, textColor: textColor, baseFontSize: baseFontSize)
+        if let font = self.inputTypingAttributes[.font] as? UIFont, font.fontName.hasPrefix("TelegramZWx") {
+            self.inputTypingAttributes[.font] = UIFont.systemFont(ofSize: baseFontSize)
+        }
     }
 
     // MARK: - ChatInputContent model seam (legacy backend)
 
     func applyRenderingConfig(context: AnyObject, baseFontSize: CGFloat, textColor: UIColor, primaryTextColor: UIColor, accentTextColor: UIColor, spoilersRevealed: Bool, availableEmojis: Set<String>, emojiViewProvider: ((ChatTextInputTextCustomEmojiAttribute) -> UIView)?) {
         self.renderingConfig = RenderingConfig(context: context, baseFontSize: baseFontSize, textColor: textColor, primaryTextColor: primaryTextColor, accentTextColor: accentTextColor, spoilersRevealed: spoilersRevealed, availableEmojis: availableEmojis, emojiViewProvider: emojiViewProvider)
+    }
+
+    private func renderWxExpressions() {
+        let view = self.textInputNodeImpl.textView
+        let markedRange = view.markedTextRange.map { range in
+            NSRange(location: view.offset(from: view.beginningOfDocument, to: range.start),
+                    length: view.offset(from: range.start, to: range.end))
+        }
+        WxExpressions.decorate(view.textStorage, excluding: markedRange)
     }
 
     /// Run the in-place per-edit decoration fix-up on the live text storage, using the host inputs last supplied
@@ -974,6 +988,7 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
         refreshChatTextInputAttributes(context: context, textView: self.textInputNodeImpl.textView, primaryTextColor: cfg.primaryTextColor, accentTextColor: cfg.accentTextColor, baseFontSize: cfg.baseFontSize, spoilersRevealed: cfg.spoilersRevealed, availableEmojis: cfg.availableEmojis, emojiViewProvider: cfg.emojiViewProvider, makeCollapsedQuoteAttachment: { text, attributes in
             return ChatInputTextCollapsedQuoteAttachmentImpl(text: text, attributes: attributes)
         })
+        self.renderWxExpressions()
     }
 
     func setInputContent(_ content: ChatInputContent, selection: ChatInputSelection) {
@@ -982,9 +997,10 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
         // chat currency for the carried attribute set, so this is byte-identical to the former host path.
         let semantic = attributedString(from: content)
         if let cfg = self.renderingConfig, let context = cfg.context {
-            self.attributedText = textAttributedStringForStateText(context: context, stateText: semantic, fontSize: cfg.baseFontSize, textColor: cfg.textColor, accentTextColor: cfg.accentTextColor, writingDirection: nil, spoilersRevealed: cfg.spoilersRevealed, availableEmojis: cfg.availableEmojis, emojiViewProvider: cfg.emojiViewProvider, makeCollapsedQuoteAttachment: { text, attributes in
+            let displayText = textAttributedStringForStateText(context: context, stateText: semantic, fontSize: cfg.baseFontSize, textColor: cfg.textColor, accentTextColor: cfg.accentTextColor, writingDirection: nil, spoilersRevealed: cfg.spoilersRevealed, availableEmojis: cfg.availableEmojis, emojiViewProvider: cfg.emojiViewProvider, makeCollapsedQuoteAttachment: { text, attributes in
                 return ChatInputTextCollapsedQuoteAttachmentImpl(text: text, attributes: attributes)
             })
+            self.attributedText = WxExpressions.displayed(displayText)
         } else {
             // No host config yet (not expected at a drive site, since the host calls applyRenderingConfig first).
             self.attributedText = semantic

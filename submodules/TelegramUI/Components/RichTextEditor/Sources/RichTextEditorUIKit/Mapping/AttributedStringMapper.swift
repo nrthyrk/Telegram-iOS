@@ -1,3 +1,6 @@
+#if canImport(WxExpressions)
+import WxExpressions
+#endif
 #if canImport(UIKit)
 import UIKit
 import CoreText
@@ -461,6 +464,11 @@ public struct AttributedStringMapper {
                 result.append(NSAttributedString(string: run.text, attributes: attrs))
             }
         }
+        #if canImport(WxExpressions)
+        if styleSheet.metrics.rendersWxExpressions {
+            WxExpressions.decorate(result)
+        }
+        #endif
         return result
     }
 

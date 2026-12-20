@@ -1,3 +1,4 @@
+import WxExpressions
 import Foundation
 import UIKit
 import AsyncDisplayKit
@@ -1029,6 +1030,14 @@ public final class ChatInputTextCollapsedQuoteAttachmentImpl: NSTextAttachment, 
 }
 
 public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate, NSLayoutManagerDelegate, NSTextStorageDelegate {
+    public override func deleteBackward() {
+        if self.markedTextRange == nil, self.selectedRange.length == 0,
+           let range = WxExpressions.tokenBeforeCaret(in: self.textStorage, at: self.selectedRange.location) {
+            self.selectedRange = range
+        }
+        super.deleteBackward()
+    }
+
     public var onSoftwareReturn: (() -> Bool)?
     private var handlingKeyboardSendPaste = false
     override public func paste(_ sender: Any?) {

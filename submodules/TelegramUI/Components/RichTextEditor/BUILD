@@ -249,6 +249,7 @@ swift_library(
         ":RichTextEditorUIKitResources",
     ],
     deps = [
+        "//submodules/TelegramUI/Components/WxExpressions",
         ":RichTextEditorCore",
         ":RichTextInputDecObjC",
         # NO EDGE TO :RichTextInputDecUpstream, DELIBERATELY: the only files here that would need

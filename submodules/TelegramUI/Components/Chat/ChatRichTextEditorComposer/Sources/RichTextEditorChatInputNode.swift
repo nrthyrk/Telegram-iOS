@@ -199,6 +199,7 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         editor.minimumContentHeight = 0.0
         var metrics = RichTextRenderMetrics.default
         metrics.edgeSpacingReduction = composerEdgeSpacingReduction
+        metrics.rendersWxExpressions = true
         editor.renderMetrics = metrics
     }
 

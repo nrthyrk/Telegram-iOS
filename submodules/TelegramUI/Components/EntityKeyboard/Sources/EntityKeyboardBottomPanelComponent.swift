@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AppBundle
 import Display
 import ComponentFlow
 import PagerComponent
@@ -13,92 +14,52 @@ import LiquidLens
 import TabSelectionRecognizer
 
 private final class BottomPanelIconComponent: Component {
-    let title: String
+    let icon: PagerComponentContentIcon
     let isHighlighted: Bool
     let theme: PresentationTheme
     let action: () -> Void
-    
-    init(
-        title: String,
-        isHighlighted: Bool,
-        theme: PresentationTheme,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
+
+    init(icon: PagerComponentContentIcon, isHighlighted: Bool, theme: PresentationTheme, action: @escaping () -> Void) {
+        self.icon = icon
         self.isHighlighted = isHighlighted
         self.theme = theme
         self.action = action
     }
-    
+
     static func ==(lhs: BottomPanelIconComponent, rhs: BottomPanelIconComponent) -> Bool {
-        if lhs.title != rhs.title {
-            return false
-        }
-        if lhs.isHighlighted != rhs.isHighlighted {
-            return false
-        }
-        if lhs.theme !== rhs.theme {
-            return false
-        }
-        
-        return true
+        return lhs.icon == rhs.icon && lhs.isHighlighted == rhs.isHighlighted && lhs.theme === rhs.theme
     }
-    
-    final class View: UIView {
-        let contentView: GlassBackgroundView.ContentImageView
-        let tintMaskContainer: UIView
-        
-        var component: BottomPanelIconComponent?
-        
-        override init(frame: CGRect) {
-            self.contentView = GlassBackgroundView.ContentImageView()
-            self.contentView.isUserInteractionEnabled = false
-            
-            self.tintMaskContainer = UIView()
-            self.tintMaskContainer.addSubview(self.contentView.tintMask)
-            
-            super.init(frame: frame)
-            
-            self.addSubview(self.contentView)
-        }
-        
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        func update(component: BottomPanelIconComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            if self.component?.title != component.title {
-                let text = NSAttributedString(string: component.title, font: Font.medium(14.0), textColor: .white)
-                let textBounds = text.boundingRect(with: CGSize(width: 120.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
-                self.contentView.image = generateImage(CGSize(width: ceil(textBounds.width), height: ceil(textBounds.height)), rotatedContext: { size, context in
-                    context.clear(CGRect(origin: CGPoint(), size: size))
-                    UIGraphicsPushContext(context)
-                    text.draw(in: textBounds)
-                    UIGraphicsPopContext()
-                })?.withRenderingMode(.alwaysTemplate)
-            }
-            
-            self.component = component
-            
-            let textInset: CGFloat = 12.0
-            
-            let textSize = self.contentView.image?.size ?? CGSize()
-            let size = CGSize(width: textSize.width + textInset * 2.0, height: 28.0)
-            
-            self.contentView.tintColor = component.theme.chat.inputPanel.panelControlColor
-            
-            transition.setFrame(view: self.contentView, frame: CGRect(origin: CGPoint(x: floor((size.width - textSize.width) / 2.0), y: (size.height - textSize.height) / 2.0), size: textSize))
-            
-            return size
+
+    final class View: UIImageView {
+        var action: (() -> Void)?
+
+        override func accessibilityActivate() -> Bool {
+            guard let action = self.action else { return false }
+            action()
+            return true
         }
     }
-    
+
     func makeView() -> View {
-        return View(frame: CGRect())
+        let view = View(frame: .zero)
+        view.contentMode = .center
+        view.isAccessibilityElement = true
+        return view
     }
-    
+
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+        view.action = self.action
+        view.accessibilityLabel = self.icon.title
+        view.accessibilityTraits = self.isHighlighted ? [.button, .selected] : .button
+        let image: UIImage?
+        if self.icon.id == AnyHashable("wx") {
+            image = UIImage(systemName: "bubble.left.and.bubble.right.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium))
+        } else {
+            image = UIImage(bundleImageName: self.icon.imageName)
+        }
+        view.image = image?.withRenderingMode(.alwaysTemplate)
+        view.tintColor = self.isHighlighted ? self.theme.list.itemAccentColor : self.theme.chat.inputPanel.panelControlColor
+        return availableSize
     }
 }
 
@@ -107,15 +68,24 @@ final class EntityKeyboardBottomPanelComponent: Component {
     
     let theme: PresentationTheme
     let containerInsets: UIEdgeInsets
+    let sendEnabled: Bool?
+    let send: () -> Void
+    let sendTitle: String
     let deleteBackwards: () -> Void
     
     init(
         theme: PresentationTheme,
         containerInsets: UIEdgeInsets,
+        sendEnabled: Bool?,
+        send: @escaping () -> Void,
+        sendTitle: String,
         deleteBackwards: @escaping () -> Void
     ) {
         self.theme = theme
         self.containerInsets = containerInsets
+        self.sendEnabled = sendEnabled
+        self.send = send
+        self.sendTitle = sendTitle
         self.deleteBackwards = deleteBackwards
     }
     
@@ -123,7 +93,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
-        if lhs.containerInsets != rhs.containerInsets {
+        if lhs.containerInsets != rhs.containerInsets || lhs.sendEnabled != rhs.sendEnabled || lhs.sendTitle != rhs.sendTitle {
             return false
         }
         
@@ -162,6 +132,12 @@ final class EntityKeyboardBottomPanelComponent: Component {
         let tintContentMask: UIView
         
         private var component: EntityKeyboardBottomPanelComponent?
+        private let sendButton = UIButton(type: .system)
+
+        @objc private func sendPressed() {
+            guard self.component?.sendEnabled == true else { return }
+            self.component?.send()
+        }
         private var state: EmptyComponentState?
         private var environment: PagerComponentPanelEnvironment<EntityKeyboardTopContainerPanelEnvironment>?
         
@@ -187,6 +163,11 @@ final class EntityKeyboardBottomPanelComponent: Component {
             
             self.addSubview(self.backgroundContainer)
             self.backgroundContainer.contentView.addSubview(self.liquidLensView)
+            self.sendButton.setImage(UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .bold)), for: .normal)
+            self.sendButton.tintColor = .white
+            self.sendButton.layer.cornerRadius = 20
+            self.sendButton.addTarget(self, action: #selector(self.sendPressed), for: .touchUpInside)
+            self.addSubview(self.sendButton)
             
             let tabSelectionRecognizer = TabSelectionRecognizer(target: self, action: #selector(self.onTabSelectionGesture(_:)))
             self.tabSelectionRecognizer = tabSelectionRecognizer
@@ -275,6 +256,14 @@ final class EntityKeyboardBottomPanelComponent: Component {
             let panelEnvironment = environment[PagerComponentPanelEnvironment<EntityKeyboardTopContainerPanelEnvironment>.self].value
             self.environment = panelEnvironment
             let activeContentId = panelEnvironment.activeContentId
+            let sendSpace: CGFloat = component.sendEnabled == nil ? 0 : 46
+            let margin: CGFloat = sendSpace == 0 ? 18 : 8
+            self.sendButton.isHidden = component.sendEnabled == nil
+            self.sendButton.isEnabled = component.sendEnabled == true
+            self.sendButton.alpha = self.sendButton.isEnabled ? 1 : 0.4
+            self.sendButton.accessibilityLabel = component.sendTitle
+            self.sendButton.backgroundColor = component.theme.list.itemAccentColor
+            self.sendButton.frame = CGRect(x: availableSize.width - component.containerInsets.right - margin - 40, y: accessoryButtonOffset, width: 40, height: 40)
             
             var leftAccessoryButtonComponent: AnyComponentWithIdentity<Empty>?
             for contentAccessoryLeftButton in panelEnvironment.contentAccessoryLeftButtons {
@@ -304,7 +293,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: .greatestFiniteMagnitude, height: intrinsicHeight)
                 )
-                let leftAccessoryButtonFrame = CGRect(origin: CGPoint(x: component.containerInsets.left + 18.0, y: accessoryButtonOffset), size: leftAccessoryButtonSize)
+                let leftAccessoryButtonFrame = CGRect(origin: CGPoint(x: component.containerInsets.left + margin, y: accessoryButtonOffset), size: leftAccessoryButtonSize)
                 leftAccessoryButtonTransition.setFrame(view: leftAccessoryButton.view, frame: leftAccessoryButtonFrame)
                 if let leftAccessoryButtonView = leftAccessoryButton.view.componentView as? PagerTopPanelView {
                     if leftAccessoryButtonView.tintContentMask.superview == nil {
@@ -375,7 +364,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
                     containerSize: CGSize(width: .greatestFiniteMagnitude, height: intrinsicHeight)
                 )
                 
-                let rightAccessoryButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - component.containerInsets.right - 18.0 - rightAccessoryButtonSize.width, y: accessoryButtonOffset), size: rightAccessoryButtonSize)
+                let rightAccessoryButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - component.containerInsets.right - margin - sendSpace - rightAccessoryButtonSize.width, y: accessoryButtonOffset), size: rightAccessoryButtonSize)
                 rightAccessoryButtonTransition.setFrame(view: rightAccessoryButton.view, frame: rightAccessoryButtonFrame)
                 if let rightAccessoryButtonView = rightAccessoryButton.view.componentView as? PagerTopPanelView {
                     if rightAccessoryButtonView.tintContentMask.superview == nil {
@@ -421,8 +410,11 @@ final class EntityKeyboardBottomPanelComponent: Component {
             var iconInfos: [AnyHashable: (size: CGSize, transition: ComponentTransition)] = [:]
             
             var iconTotalSize = CGSize()
-            let iconSpacing: CGFloat = 0.0
-            
+            // Leave a four-point gap on each side of the selector.
+            let count = CGFloat(max(1, panelEnvironment.contentIcons.count))
+            let band = availableSize.width - component.containerInsets.left - component.containerInsets.right - 2 * margin - 88 - sendSpace
+            let tabSize = CGSize(width: max(0, min(50, floor(band / count))), height: 40)
+
             let navigateToContentId = panelEnvironment.navigateToContentId
             
             var lensSelection: (x: CGFloat, width: CGFloat) = (0.0, 0.0)
@@ -449,10 +441,12 @@ final class EntityKeyboardBottomPanelComponent: Component {
                         self.liquidLensView.selectedContentView.addSubview(selectedIconView)
                     }
                     
+                    // The lens duplicates the selected artwork. VoiceOver needs only one copy.
+                    selectedIconView.accessibilityElementsHidden = true
                     let iconSize = iconView.update(
                         transition: iconTransition,
                         component: AnyComponent(BottomPanelIconComponent(
-                            title: icon.title,
+                            icon: icon,
                             isHighlighted: icon.id == activeContentId,
                             theme: component.theme,
                             action: {
@@ -460,13 +454,13 @@ final class EntityKeyboardBottomPanelComponent: Component {
                             }
                         )),
                         environment: {},
-                        containerSize: CGSize(width: 28.0, height: 28.0)
+                        containerSize: tabSize
                     )
                     
                     let _ = selectedIconView.update(
                         transition: iconTransition,
                         component: AnyComponent(BottomPanelIconComponent(
-                            title: icon.title,
+                            icon: icon,
                             isHighlighted: icon.id == activeContentId,
                             theme: component.theme,
                             action: {
@@ -474,14 +468,11 @@ final class EntityKeyboardBottomPanelComponent: Component {
                             }
                         )),
                         environment: {},
-                        containerSize: CGSize(width: 28.0, height: 28.0)
+                        containerSize: tabSize
                     )
                     
                     iconInfos[icon.id] = (size: iconSize, transition: iconTransition)
                     
-                    if !iconTotalSize.width.isZero {
-                        iconTotalSize.width += iconSpacing - 8.0
-                    }
                     iconTotalSize.width += iconSize.width
                     iconTotalSize.height = max(iconTotalSize.height, iconSize.height)
                 }
@@ -506,7 +497,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
                     if let activeContentId = activeContentId, activeContentId == icon.id {
                         lensSelection = (iconFrame.origin.x, iconFrame.width)
                     }
-                    nextIconOrigin.x += iconInfo.size.width + iconSpacing - 8.0
+                    nextIconOrigin.x += iconInfo.size.width
                 }
             }
             
@@ -516,7 +507,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
             
             // Centred on the band, on the grid's axis, between the accessory buttons (iPhone Duo's side strip makes the
             // side insets differ).
-            transition.setFrame(view: self.liquidLensView, frame: CGRect(origin: CGPoint(x: floor(entityKeyboardBandCenteredX(width: tabsSize.width, containerWidth: availableSize.width, leftInset: component.containerInsets.left, rightInset: component.containerInsets.right)), y: 0.0), size: tabsSize))
+            transition.setFrame(view: self.liquidLensView, frame: CGRect(origin: CGPoint(x: floor(entityKeyboardBandCenteredX(width: tabsSize.width, containerWidth: availableSize.width, leftInset: component.containerInsets.left, rightInset: component.containerInsets.right + sendSpace)), y: 0.0), size: tabsSize))
             self.liquidLensView.update(size: CGSize(width: tabsSize.width, height: tabsSize.height), selectionOrigin: CGPoint(x: max(0.0, min(tabsSize.width - lensSelection.width, lensSelection.x)), y: 0.0), selectionSize: CGSize(width: lensSelection.width, height: tabsSize.height), inset: 3.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil, isCollapsed: activeContentId == nil, transition: transition)
             
             var removedIconViewIds: [AnyHashable] = []

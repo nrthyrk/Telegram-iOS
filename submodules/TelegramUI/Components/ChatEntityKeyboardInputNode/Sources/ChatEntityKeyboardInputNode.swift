@@ -362,6 +362,10 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
     private let stateContext: StateContext?
     private let entityKeyboardView: ComponentView<Empty>
 
+    private let keyboardSendEnabled: () -> Bool?
+    private let keyboardSend: () -> Void
+    private let wxRecentsKey: String?
+    private let enableWx: Bool
     private let defaultToEmojiTab: Bool
     private var stableReorderableGroupOrder: [EntityKeyboardComponent.ReorderCategory: [ItemCollectionId]] = [:]
     private var currentInputData: InputData
@@ -451,7 +455,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
 
     public var canSwitchToTextInputAutomatically: Bool {
         if let pagerView = self.entityKeyboardView.view as? EntityKeyboardComponent.View, let centralId = pagerView.centralId {
-            if centralId == AnyHashable("emoji") {
+            if centralId == AnyHashable("emoji") || centralId == AnyHashable("wx") {
                 return false
             }
         }
@@ -486,9 +490,17 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         |> distinctUntilChanged
     }
 
-    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true) {
+    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, enableWx: Bool = false, keyboardSendEnabled: @escaping () -> Bool? = { nil }, keyboardSend: @escaping () -> Void = {}, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true) {
         self.context = context
         self.currentInputData = currentInputData
+        self.keyboardSendEnabled = keyboardSendEnabled
+        self.keyboardSend = keyboardSend
+        if enableWx, let session = try? SecretChatPasscodeSessionContext.snapshot().activeSessionId {
+            self.wxRecentsKey = "WxRecent.\(context.account.peerId.toInt64()).\(session)"
+        } else {
+            self.wxRecentsKey = nil
+        }
+        self.enableWx = enableWx
         self.defaultToEmojiTab = defaultToEmojiTab
         self.opaqueTopPanelBackground = opaqueTopPanelBackground
         self.useOpaqueTheme = useOpaqueTheme
@@ -1901,6 +1913,12 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 hasRecentGifs: gifContent?.hasRecentGifs ?? false,
                 availableGifSearchEmojies: self.currentInputData.availableGifSearchEmojies,
                 defaultToEmojiTab: self.defaultToEmojiTab,
+                keyboardSendEnabled: self.keyboardSendEnabled(),
+                keyboardSend: self.keyboardSend,
+                wxRecentsKey: self.wxRecentsKey,
+                insertWx: self.enableWx ? { [weak self] code in
+                    self?.interaction?.insertText(NSAttributedString(string: code))
+                } : nil,
                 externalTopPanelContainer: self.externalTopPanelContainerImpl,
                 externalBottomPanelContainer: nil,
                 externalTintMaskContainer: self.backgroundTintMaskContentView,

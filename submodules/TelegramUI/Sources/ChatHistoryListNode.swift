@@ -4551,9 +4551,19 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
            transition.historyView.originalView.laterId == nil {
             let previousIds = Set(previous.originalView.entries.map { $0.message.id })
             let previousLastIndex = previous.originalView.entries.map { $0.message.index }.max()
+            let previousStableIds = Set(previous.originalView.entries.map { $0.message.stableId })
+            var showStars = false
             var freshIncoming: [Message] = []
             for entry in transition.historyView.originalView.entries {
                 let message = entry.message
+                // A pending send can acquire a new message id on acknowledgement.
+                if !showStars, !previousIds.contains(message.id), !previousStableIds.contains(message.stableId),
+                   message.id.peerId == self.chatLocation.peerId, message.id.peerId != self.context.account.peerId,
+                   message.id.peerId.namespace == Namespaces.Peer.CloudUser || message.id.peerId.namespace == Namespaces.Peer.SecretChat,
+                   previousLastIndex.map({ message.timestamp >= $0.timestamp }) ?? true,
+                   ChatStarRainView.matches(message.text) {
+                    showStars = true
+                }
                 guard message.flags.contains(.Incoming), !previousIds.contains(message.id),
                       previousLastIndex.map({ message.index > $0 }) ?? true else { continue }
                 freshIncoming.append(message)
@@ -4563,6 +4573,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                           return false
                       }) else { continue }
                 self.controllerInteraction.freshWalletTransferMessageIds.insert(message.id)
+            }
+            if showStars, self.isNodeLoaded, let host = self.view.superview, host.window != nil {
+                let top = self.rotated ? self.insets.bottom : self.insets.top
+                let frame = CGRect(x: 0, y: top, width: self.bounds.width, height: self.bounds.height - self.insets.top - self.insets.bottom)
+                ChatStarRainView.play(in: host, frame: frame)
             }
             if !freshIncoming.isEmpty {
                 self.onFreshIncomingMessages?(freshIncoming.contains(where: { message in

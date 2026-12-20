@@ -102,6 +102,10 @@ public final class EntityKeyboardComponent: Component {
     public let gifContent: GifPagerContentComponent?
     public let hasRecentGifs: Bool
     public let availableGifSearchEmojies: [GifSearchEmoji]
+    let keyboardSendEnabled: Bool?
+    let keyboardSend: () -> Void
+    let wxRecentsKey: String?
+    let insertWx: ((String) -> Void)?
     public let defaultToEmojiTab: Bool
     public let externalTopPanelContainer: PagerExternalTopPanelContainer?
     public let externalBottomPanelContainer: PagerExternalTopPanelContainer?
@@ -140,6 +144,10 @@ public final class EntityKeyboardComponent: Component {
         hasRecentGifs: Bool,
         availableGifSearchEmojies: [GifSearchEmoji],
         defaultToEmojiTab: Bool,
+        keyboardSendEnabled: Bool? = nil,
+        keyboardSend: @escaping () -> Void = {},
+        wxRecentsKey: String? = nil,
+        insertWx: ((String) -> Void)? = nil,
         externalTopPanelContainer: PagerExternalTopPanelContainer?,
         externalBottomPanelContainer: PagerExternalTopPanelContainer?,
         externalTintMaskContainer: UIView?,
@@ -175,6 +183,10 @@ public final class EntityKeyboardComponent: Component {
         self.gifContent = gifContent
         self.hasRecentGifs = hasRecentGifs
         self.availableGifSearchEmojies = availableGifSearchEmojies
+        self.keyboardSendEnabled = keyboardSendEnabled
+        self.keyboardSend = keyboardSend
+        self.wxRecentsKey = wxRecentsKey
+        self.insertWx = insertWx
         self.defaultToEmojiTab = defaultToEmojiTab
         self.externalTopPanelContainer = externalTopPanelContainer
         self.externalBottomPanelContainer = externalBottomPanelContainer
@@ -235,7 +247,10 @@ public final class EntityKeyboardComponent: Component {
         if lhs.availableGifSearchEmojies != rhs.availableGifSearchEmojies {
             return false
         }
-        if lhs.defaultToEmojiTab != rhs.defaultToEmojiTab {
+        if lhs.keyboardSendEnabled != rhs.keyboardSendEnabled || lhs.wxRecentsKey != rhs.wxRecentsKey {
+            return false
+        }
+        if lhs.defaultToEmojiTab != rhs.defaultToEmojiTab || (lhs.insertWx == nil) != (rhs.insertWx == nil) {
             return false
         }
         if lhs.externalTopPanelContainer != rhs.externalTopPanelContainer {
@@ -431,6 +446,17 @@ public final class EntityKeyboardComponent: Component {
                 }
             }
             
+            if let insertWx = component.insertWx {
+                contents.append(AnyComponentWithIdentity(id: "wx", component: AnyComponent(WxPagerContentComponent(insert: insertWx, recentsKey: component.wxRecentsKey, recentTitle: component.strings.Emoji_FrequentlyUsed))))
+                contentIcons.append(PagerComponentContentIcon(id: "wx", imageName: "Chat/Input/Media/EntityInputEmojiIcon", title: "Wx"))
+                contentAccessoryLeftButtons.append(AnyComponentWithIdentity(id: "wx", component: AnyComponent(EntityKeyboardBottomPanelButton(
+                    icon: "Chat/Input/Media/EntityInputGlobeIcon",
+                    theme: component.theme,
+                    action: { [weak self] in
+                        self?.component?.switchToTextInput()
+                    }
+                ))))
+            }
             if let gifContent = component.gifContent {
                 contents.append(AnyComponentWithIdentity(id: "gifs", component: AnyComponent(gifContent)))
                 contentIcons.append(PagerComponentContentIcon(id: "gifs", imageName: "Chat/Input/Media/EntityInputGifsIcon", title: component.strings.EmojiInput_TabGifs))
@@ -688,8 +714,8 @@ public final class EntityKeyboardComponent: Component {
                 }
             }
                             
-            if let _ = deleteBackwards {
-                contentAccessoryRightButtons.append(AnyComponentWithIdentity(id: "emoji", component: AnyComponent(EntityKeyboardBottomPanelButton(
+            for id in (component.insertWx == nil ? ["emoji"] : ["wx", "emoji"]) where deleteBackwards != nil {
+                contentAccessoryRightButtons.append(AnyComponentWithIdentity(id: id, component: AnyComponent(EntityKeyboardBottomPanelButton(
                     icon: "Chat/Input/Media/EntityInputClearIcon",
                     theme: component.theme,
                     action: {
@@ -736,7 +762,7 @@ public final class EntityKeyboardComponent: Component {
                     contentIcons: contentIcons,
                     contentAccessoryLeftButtons: contentAccessoryLeftButtons,
                     contentAccessoryRightButtons: contentAccessoryRightButtons,
-                    defaultId: component.defaultToEmojiTab ? "emoji" : "stickers",
+                    defaultId: component.insertWx != nil ? "wx" : (component.defaultToEmojiTab ? "emoji" : "stickers"),
                     contentBackground: nil,
                     topPanel: AnyComponent(EntityKeyboardTopContainerPanelComponent(
                         theme: component.theme,
@@ -750,6 +776,9 @@ public final class EntityKeyboardComponent: Component {
                     bottomPanel: component.displayBottomPanel ? AnyComponent(EntityKeyboardBottomPanelComponent(
                         theme: component.theme,
                         containerInsets: bottomPanelContainerInsets,
+                        sendEnabled: component.keyboardSendEnabled,
+                        send: component.keyboardSend,
+                        sendTitle: component.strings.VoiceOver_MessageContextSend,
                         deleteBackwards: { [weak self] in
                             self?.component?.emojiContent?.inputInteractionHolder.inputInteraction?.deleteBackwards?()
                             AudioServicesPlaySystemSound(0x451)

@@ -61,32 +61,8 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
             break
         }
         
-        if let text {
-            if self.textView == nil {
-                let textView = ImmediateTextView()
-                textView.isUserInteractionEnabled = false
-                self.textView = textView
-                self.addSubview(textView)
-            }
-            if self.tintMaskTextView == nil {
-                let tintMaskTextView = ImmediateTextView()
-                self.tintMaskTextView = tintMaskTextView
-                self.tintMask.addSubview(tintMaskTextView)
-            }
-            
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
-        } else {
-            if let textView = self.textView {
-                self.textView = nil
-                textView.removeFromSuperview()
-            }
-            if let tintMaskTextView = self.tintMaskTextView {
-                self.tintMaskTextView = nil
-                tintMaskTextView.removeFromSuperview()
-            }
-        }
-        
+        self.updateText(text)
+
         self.iconImageView.image = image
         self.iconImageView.tintColor = theme.chat.inputPanel.inputControlColor.withAlphaComponent(1.0)
         self.iconImageView.alpha = alpha * theme.chat.inputPanel.inputControlColor.alpha
@@ -116,6 +92,43 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         return result
     }
     
+    private func updateText(_ text: String?) {
+        if let text {
+            if self.textView == nil {
+                let textView = ImmediateTextView()
+                textView.isUserInteractionEnabled = false
+                self.textView = textView
+                self.addSubview(textView)
+            }
+            if self.tintMaskTextView == nil {
+                let tintMaskTextView = ImmediateTextView()
+                self.tintMaskTextView = tintMaskTextView
+                self.tintMask.addSubview(tintMaskTextView)
+            }
+
+            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
+            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
+        } else {
+            if let textView = self.textView {
+                self.textView = nil
+                textView.removeFromSuperview()
+            }
+            if let tintMaskTextView = self.tintMaskTextView {
+                self.tintMaskTextView = nil
+                tintMaskTextView.removeFromSuperview()
+            }
+        }
+    }
+
+    // Refresh both glass layers and the measured width before the panel lays out a reused timer.
+    func updateTimerIfNeeded(_ item: ChatTextInputAccessoryItem) {
+        guard case .messageAutoremoveTimeout = item, self.item != item else {
+            return
+        }
+        self.item = item
+        self.updateThemeAndStrings(theme: self.theme, strings: self.strings)
+    }
+
     func updateThemeAndStrings(theme: PresentationTheme, strings: PresentationStrings) {
         self.theme = theme
         self.strings = strings
@@ -124,11 +137,8 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         
         self.width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: text, strings: strings)
         
-        if let text {
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
-        }
-        
+        self.updateText(text)
+
         self.iconImageView.image = image
         self.iconImageView.tintColor = theme.chat.inputPanel.inputControlColor.withAlphaComponent(1.0)
         self.iconImageView.alpha = alpha * theme.chat.inputPanel.inputControlColor.alpha
@@ -192,14 +202,14 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         let previousItem = self.item
         self.item = item
         
-        let (updatedImage, text, accessibilityLabel, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
+        let (updatedImage, _, accessibilityLabel, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
         
         // The button is reused across values of one item kind (silent post on/off, keyboard/stickers), so the label
         // follows the item here as the icon does.
         self.accessibilityLabel = accessibilityLabel
         
-        if let image = self.iconImageView.image {
-            self.iconImageView.image = updatedImage
+        self.iconImageView.image = updatedImage
+        if let image = updatedImage {
             
             let bottomInset: CGFloat = 0.0
             var imageFrame = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) / 2.0), y: floor((size.height - image.size.height) / 2.0) - bottomInset), size: image.size)
@@ -343,11 +353,6 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
                     }
                 }
             }
-        }
-        
-        if let text {
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
         }
         
         if let textView = self.textView, let tintMaskTextView = self.tintMaskTextView {

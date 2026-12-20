@@ -103,6 +103,7 @@ public struct RichTextRenderMetrics: Equatable {
     /// V2's own parameter of the same name: a host that insets the whole document gives that inset
     /// back out of the document's outer padding, so blocks keep their absolute positions.
     public var edgeSpacingReduction: CGFloat
+    public var rendersWxExpressions = false
 
     // MARK: Buttons
 

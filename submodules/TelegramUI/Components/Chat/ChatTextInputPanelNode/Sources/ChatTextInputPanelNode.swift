@@ -1,3 +1,4 @@
+import WxExpressions
 import Foundation
 import UniformTypeIdentifiers
 import UIKit
@@ -500,6 +501,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let chatSettingsDisposable = MetaDisposable()
     private var sendFromKeyboard = true
     private var usesKeyboardSend = false
+    public private(set) var mediaKeyboardSendEnabled: Bool?
+
+    public func sendFromMediaKeyboard() {
+        guard self.mediaKeyboardSendEnabled == true, !self.sendingTextDisabled,
+              !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true) else { return }
+        self.sendButtonPressed()
+    }
     private let statusDisposable = MetaDisposable()
     override public var interfaceInteraction: ChatPanelInterfaceInteraction? {
         didSet {
@@ -619,6 +627,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         if self.accessoryItemButtons[i].0.key == item.key {
                             itemAndButton = self.accessoryItemButtons[i]
                             itemAndButton?.0 = item
+                            itemAndButton?.1.updateTimerIfNeeded(item)
                             self.accessoryItemButtons.remove(at: i)
                             break
                         }
@@ -2884,6 +2893,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     if self.accessoryItemButtons[i].0.key == item.key {
                         itemAndButton = self.accessoryItemButtons[i]
                         itemAndButton?.0 = item
+                        itemAndButton?.1.updateTimerIfNeeded(item)
                         self.accessoryItemButtons.remove(at: i)
                         break
                     }
@@ -2992,12 +3002,23 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.mediaActionButtons.micButton.updateMode(mode: interfaceState.interfaceState.mediaRecordingMode, animated: transition.isAnimated)
         
-        var keyboardSend = self.sendFromKeyboard && self.isFocused && !self.extendedSearchLayout
+        var keyboardSend = self.sendFromKeyboard && !self.extendedSearchLayout
             && interfaceState.interfaceState.editMessage == nil && !hasMediaDraft && !hasForward && !isEditingMedia
             && interfaceState.sendPaidMessageStars == nil && mediaRecordingState == nil && self.rightSlowModeInset.isZero
-        if case .text = interfaceState.inputMode {} else { keyboardSend = false }
         if case .scheduledMessages = interfaceState.subject { keyboardSend = false }
         if case .customChatContents = interfaceState.subject { keyboardSend = false }
+        self.mediaKeyboardSendEnabled = nil
+        switch interfaceState.inputMode {
+        case .text:
+            keyboardSend = keyboardSend && self.isFocused
+        case .media:
+            keyboardSend = keyboardSend && interfaceState.focusedPollAddOptionMessageId == nil
+            if keyboardSend {
+                self.mediaKeyboardSendEnabled = !self.sendingTextDisabled && !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
+            }
+        default:
+            keyboardSend = false
+        }
         self.usesKeyboardSend = keyboardSend
         let returnKeyType: UIReturnKeyType = keyboardSend ? .send : .default
         if self.richTextInputNode?.returnKeyType != returnKeyType { self.richTextInputNode?.returnKeyType = returnKeyType }
@@ -7292,6 +7313,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public func backwardsDeleteText() {
         guard let richTextInputNode = self.richTextInputNode else {
             return
+        }
+        // The native editor exposes semantic text here. The legacy text view
+        // handles deletion on its decorated storage, including IME composition.
+        if richTextInputNode.usesNativeRichTextEngine, richTextInputNode.selectedRange.length == 0,
+           let text = richTextInputNode.attributedText,
+           let range = WxExpressions.tokenBeforeCaret(in: WxExpressions.displayed(text), at: richTextInputNode.selectedRange.location) {
+            richTextInputNode.selectedRange = range
         }
         richTextInputNode.deleteBackward()
     }
